@@ -76,6 +76,23 @@ function stripOpening(tokens) {
 }
 
 /** A two letter ayah like \u064a\u0633 comes back from the recogniser spelled out longer; letters in order is enough. */
+/** How many leading tokens are the basmala (0 when it is not there). */
+function leadingBasmalaCount(tokens) {
+  if (tokens.length >= BASMALA.length && BASMALA.every((word, i) => tokens[i].word === word)) {
+    return BASMALA.length;
+  }
+  return 0;
+}
+
+/** Strip the isti'adha only, leaving the basmala in place. */
+function stripIstiadha(tokens) {
+  if (tokens.length >= ISTIADHA.length && ISTIADHA.every((word, i) => tokens[i].word === word)) {
+    const rest = tokens.slice(ISTIADHA.length);
+    if (rest.length) return rest;
+  }
+  return tokens;
+}
+
 function lettersInOrder(needle, haystack) {
   if (!needle.length || !haystack.length) return false;
   let i = 0;
@@ -247,9 +264,27 @@ function statusFor(pair, targetToken, spokenTokens) {
  *   transcript is empty or far too short we return 'not_heard' and no score:
  *   silence is not a mistake.
  */
-function checkRecitation(referenceText, transcript) {
-  const targetTokens = stripOpening(tokenize(referenceText));
-  const rawSpoken = stripOpening(tokenize(transcript));
+function checkRecitation(referenceText, transcript, options = {}) {
+  // Al-Fatiha opens with the basmala as its first ayah, so there it is part of
+  // the text being checked; in every other surah it is an opening courtesy and
+  // never a reason to accuse anyone. When it is counted but was not said (or
+  // the recogniser dropped it) the words are reported as unsure, never wrong,
+  // and they stay out of the score.
+  const keepBasmala = Boolean(options && options.keepBasmala);
+  const spokenTokens = tokenize(transcript);
+  const spokenBasmala = leadingBasmalaCount(spokenTokens);
+  const targetTokens = keepBasmala
+    ? stripIstiadha(tokenize(referenceText))
+    : stripOpening(tokenize(referenceText));
+  let basmalaUnheard = 0;
+  let rawSpoken = stripOpening(spokenTokens);
+  if (keepBasmala) {
+    if (spokenBasmala) {
+      rawSpoken = [...spokenTokens.slice(0, spokenBasmala), ...stripIstiadha(spokenTokens.slice(spokenBasmala))];
+    } else {
+      basmalaUnheard = Math.min(BASMALA.length, targetTokens.length);
+    }
+  }
   const { target, spoken } = repairTokens(targetTokens, rawSpoken);
 
   const counts = { correct: 0, wrong: 0, unsure: 0 };
@@ -261,7 +296,7 @@ function checkRecitation(referenceText, transcript) {
   const pairs = align(target, spoken);
   const words = target.map((token, index) => {
     const pair = pairs.find((p) => p.targetIndex === index);
-    const status = coverage < 0.34 ? 'unsure' : statusFor(pair, token, spoken);
+    const status = index < basmalaUnheard || coverage < 0.34 ? 'unsure' : statusFor(pair, token, spoken);
     counts[status] += 1;
     return {
       text: token.word,
@@ -276,11 +311,13 @@ function checkRecitation(referenceText, transcript) {
   }
 
   const judged = counts.correct + counts.wrong;
+  const denominator = Math.max(1, target.length - basmalaUnheard);
   return {
     words,
     // A word we could not verify is not a pass, so it stays in the denominator:
-    // 100% means every word of the ayah was actually heard and matched.
-    score: judged ? Math.round((counts.correct / target.length) * 100) : null,
+    // 100% means every word of the ayah was actually heard and matched. The
+    // basmala of Al-Fatiha is the exception: not saying it is not a mistake.
+    score: judged ? Math.round((counts.correct / denominator) * 100) : null,
     verdict: 'checked',
     counts,
   };

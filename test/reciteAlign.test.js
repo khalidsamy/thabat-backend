@@ -77,3 +77,33 @@ test('half the ayah heard is not_heard rather than a pile of errors', () => {
 test('normalize strips marks and unifies letters', () => {
   assert.strictEqual(normalize('الرَّحْمَٰنِ'), 'الرحمن');
 });
+
+// Al-Fatiha counts the basmala as its first ayah; every other surah does not.
+const FATIHA = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ مَٰلِكِ يَوْمِ ٱلدِّينِ إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ";
+
+test('Al-Fatiha: the basmala counts when it is recited', () => {
+  const result = checkRecitation(FATIHA, FATIHA, { keepBasmala: true });
+  assert.equal(result.words.length, 29);
+  assert.equal(result.counts.correct, 29);
+  assert.equal(result.counts.wrong, 0);
+  assert.equal(result.score, 100);
+});
+
+test('Al-Fatiha: leaving the basmala out is not a mistake', () => {
+  const withoutBasmala = FATIHA.split(' ').slice(4).join(' ');
+  const result = checkRecitation(FATIHA, withoutBasmala, { keepBasmala: true });
+  assert.equal(result.words.length, 29);
+  assert.equal(result.counts.wrong, 0);
+  assert.equal(result.words[0].status, 'unsure');
+  assert.equal(result.words.slice(0, 4).every((w) => w.status === 'unsure'), true);
+  assert.equal(result.words[4].status, 'correct');
+  assert.equal(result.score, 100);
+});
+
+test('Other surahs still ignore the basmala', () => {
+  const ref103 = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ وَٱلْعَصْرِ إِنَّ ٱلْإِنسَٰنَ لَفِى خُسْرٍ';
+  const result = checkRecitation(ref103, 'والعصر ان الانسان لفي خسر');
+  assert.equal(result.words.length, 5);
+  assert.equal(result.counts.correct, 5);
+  assert.equal(result.score, 100);
+});

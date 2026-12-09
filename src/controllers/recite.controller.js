@@ -101,7 +101,7 @@ exports.checkRecitationAudio = async (req, res) => {
     const reference = await buildReference(surah, from, to);
     const result = await transcribe(req.file.buffer, req.file.mimetype);
     const transcript = typeof result === 'string' ? result : result.text || '';
-    const check = checkRecitation(reference, transcript);
+    const check = checkRecitation(reference, transcript, { keepBasmala: surah === 1 && from === 1 });
 
     return res.status(200).json({
       success: true,
