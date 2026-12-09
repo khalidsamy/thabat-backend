@@ -3,6 +3,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+
+const { ipKeyGenerator } = rateLimit;
 const Progress = require('./models/Progress.model');
 
 const app = express();
@@ -25,6 +27,15 @@ const apiLimiter = rateLimit({
   // A rate-limited health check makes Render mark the instance unhealthy and
   // restart it, so probes must never count against the API budget.
   skip: (req) => req.path === '/api/health',
+  // Traffic reaches us through Cloudflare, which writes the real client as the
+  // first X-Forwarded-For entry. Keying on req.ip put every visitor behind the
+  // same Cloudflare edge into one bucket.
+  keyGenerator: (req) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const client = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
+    if (client) return client;
+    return typeof ipKeyGenerator === 'function' ? ipKeyGenerator(req.ip) : String(req.ip || 'unknown');
+  },
 });
 
 const runProgressMigration = async () => {
@@ -42,10 +53,7 @@ const runProgressMigration = async () => {
   }
 };
 
-// Requests arrive client -> Cloudflare -> Render's proxy -> app, so the real
-// client address is two hops back. With `1` every visitor behind the same
-// Cloudflare edge shared one rate-limit bucket.
-app.set('trust proxy', 2);
+app.set('trust proxy', 1);
 
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
