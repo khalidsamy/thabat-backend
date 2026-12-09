@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const Progress = require('../models/Progress.model');
 const User = require('../models/User.model');
+const { checkAssistantReply, REFUSAL } = require('../utils/outputGuard');
 
 // Free-tier text model. Override with GEMINI_MODEL if Google renames it.
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -114,6 +115,13 @@ exports.chatWithCoach = async (req, res) => {
         success: false,
         message: 'المساعد لم يُرجع ردًا. حاول مرة أخرى.',
       });
+    }
+
+    // Enforce the no-scripture / no-rulings rule on the output itself.
+    const verdict = checkAssistantReply(text);
+    if (verdict.blocked) {
+      console.warn('[AI GUARD] reply replaced, reason:', verdict.reason);
+      return res.status(200).json({ success: true, reply: REFUSAL });
     }
 
     return res.status(200).json({ success: true, reply: text });
