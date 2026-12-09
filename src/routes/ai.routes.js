@@ -2,21 +2,34 @@ const express = require('express');
 const multer = require('multer');
 const { chatWithCoach } = require('../controllers/ai.controller');
 const { transcribeRecitation } = require('../controllers/transcription.controller');
+const { checkRecitationAudio } = require('../controllers/recite.controller');
 const { protect } = require('../middleware/auth.middleware');
 const rateLimit = require('express-rate-limit');
+
+const { ipKeyGenerator } = rateLimit;
 
 const router = express.Router();
 
 // Memory storage for small audio chunks (recitations)
-const upload = multer({ 
+const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit per recitation
 });
+
+// Behind Cloudflare the socket address is the proxy, so key on the real client
+// from X-Forwarded-For, the same way the app-wide limiter does.
+const clientKey = (req) => {
+  const forwarded = req.headers['x-forwarded-for'];
+  const client = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
+  if (client) return client;
+  return typeof ipKeyGenerator === 'function' ? ipKeyGenerator(req.ip) : String(req.ip || 'unknown');
+};
 
 // Strict rate limit for AI usage
 const aiLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 10,
+  keyGenerator: clientKey,
   message: {
     success: false,
     message: "The Coach is resting. Please try again in a few minutes."
@@ -25,12 +38,23 @@ const aiLimiter = rateLimit({
 
 // Transcription specific limiter
 const transcriptionLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, 
+  windowMs: 15 * 60 * 1000,
   max: 30,
+  keyGenerator: clientKey,
   message: { success: false, message: "Too many recitations. Take a small break!" }
+});
+
+// Recitation checking is one request per ayah, so it needs more headroom than
+// the assistant, but still a ceiling: 60 ayahs in 10 minutes per user.
+const reciteLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  keyGenerator: clientKey,
+  message: { success: false, code: 'rate_limited', message: "Too many recitations. Take a small break!" }
 });
 
 router.post('/chat', protect, aiLimiter, chatWithCoach);
 router.post('/transcribe', protect, transcriptionLimiter, upload.single('audio'), transcribeRecitation);
+router.post('/recite', protect, reciteLimiter, upload.single('audio'), checkRecitationAudio);
 
 module.exports = router;
