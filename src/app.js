@@ -16,9 +16,15 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
 
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'production' ? 200 : 1000,
+  // 40 requests a minute per client is comfortable for a dashboard session;
+  // 200 per window was low enough that a normal walk through the app, or a
+  // mobile carrier NAT sharing one address, could exhaust it.
+  max: process.env.NODE_ENV === 'production' ? 600 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
+  // A rate-limited health check makes Render mark the instance unhealthy and
+  // restart it, so probes must never count against the API budget.
+  skip: (req) => req.path === '/api/health',
 });
 
 const runProgressMigration = async () => {
@@ -36,7 +42,10 @@ const runProgressMigration = async () => {
   }
 };
 
-app.set('trust proxy', 1);
+// Requests arrive client -> Cloudflare -> Render's proxy -> app, so the real
+// client address is two hops back. With `1` every visitor behind the same
+// Cloudflare edge shared one rate-limit bucket.
+app.set('trust proxy', 2);
 
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -54,8 +63,6 @@ app.use(cors({
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use(apiLimiter);
-
 app.get('/api/health', (_req, res) => {
   res.json({
     success: true,
@@ -63,6 +70,9 @@ app.get('/api/health', (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Everything below is the real API surface and is rate limited.
+app.use(apiLimiter);
 
 app.use('/api/auth', require('./routes/auth.routes'));
 app.use('/api/progress', require('./routes/progress.routes'));
