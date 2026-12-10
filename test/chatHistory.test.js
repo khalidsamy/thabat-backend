@@ -81,3 +81,10 @@ test('the account snapshot never reaches a title, a preview or a redrawn turn', 
 test('a question without a snapshot is untouched', () => {
   assert.strictEqual(stripContext('أقسم النهاردة إزاي؟'), 'أقسم النهاردة إزاي؟');
 });
+
+test('a stored title cut off before the closing bracket loses the snapshot too', () => {
+  const truncated = 'خطتي النهاردة إيه؟ (سياق من حسابي: السورة الحالية: سُورَةُ…';
+  assert.strictEqual(stripContext(truncated), 'خطتي النهاردة إيه؟');
+  const row = summarise({ _id: 'y', title: truncated, messages: [] });
+  assert.strictEqual(row.title, 'خطتي النهاردة إيه؟');
+});

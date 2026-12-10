@@ -80,3 +80,10 @@ To securely operate the API, the following variables must be populated inside yo
 - Refactor token execution incorporating a standard Refresh Token system for indefinite safe persistence.
 - Layer the backend with comprehensive integration and component tests utilizing Jest/Supertest.
 - Build isolated group models enabling private leaderboard brackets entirely separate from the global rankings.
+
+## 10 Dec 2026 - old history rows lose the account snapshot
+
+Titles saved before the snapshot moved out of the question were cut off at 60 characters, so
+they carry the snapshot with the closing bracket missing. `stripContext` now drops the block to
+the end of the text whether or not that bracket is there, so those rows read as the question
+alone.

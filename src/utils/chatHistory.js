@@ -12,8 +12,9 @@ const MAX_MESSAGE = 4000;
 
 // Older turns stored the account snapshot inside the question itself. It is
 // not part of what the user asked, so it never belongs in a title, a preview or
-// a redrawn conversation.
-const CONTEXT_BLOCK = /\s*\(\s*سياق من حسابي:[\s\S]*\)\s*$/;
+// a redrawn conversation. Stored titles were also cut off at 60 characters, so
+// the closing bracket is usually missing: the block runs to the end either way.
+const CONTEXT_BLOCK = /\s*\(\s*سياق من حسابي:[\s\S]*$/;
 
 /** The question on its own, without the account snapshot the app appends. */
 const stripContext = (text) => String(text || '').replace(CONTEXT_BLOCK, '').trim();
