@@ -10,9 +10,17 @@ const MAX_MESSAGES = 200;
 const MAX_TITLE = 60;
 const MAX_MESSAGE = 4000;
 
+// Older turns stored the account snapshot inside the question itself. It is
+// not part of what the user asked, so it never belongs in a title, a preview or
+// a redrawn conversation.
+const CONTEXT_BLOCK = /\s*\(\s*سياق من حسابي:[\s\S]*\)\s*$/;
+
+/** The question on its own, without the account snapshot the app appends. */
+const stripContext = (text) => String(text || '').replace(CONTEXT_BLOCK, '').trim();
+
 /** A short, human title from the first thing the user asked. */
 const deriveTitle = (text) => {
-  const clean = String(text || '')
+  const clean = stripContext(String(text || ''))
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) return 'محادثة';
@@ -39,12 +47,12 @@ const appendTurns = (existing, turns) => {
 /** The list screen: id, title, when, how many turns. Never the messages. */
 const summarise = (doc) => ({
   id: String(doc._id || doc.id || ''),
-  title: doc.title || deriveTitle(doc.messages?.[0]?.text),
+  title: stripContext(doc.title) || deriveTitle(doc.messages?.[0]?.text),
   lastMessageAt: doc.lastMessageAt || doc.updatedAt || null,
   messageCount: Array.isArray(doc.messages) ? doc.messages.length : 0,
   preview: (() => {
     const last = Array.isArray(doc.messages) ? doc.messages[doc.messages.length - 1] : null;
-    return last ? clipMessage(last.text).slice(0, 120) : '';
+    return last ? stripContext(clipMessage(last.text)).slice(0, 120) : '';
   })(),
 });
 
@@ -52,8 +60,8 @@ const summarise = (doc) => ({
 const toMessages = (doc) =>
   (Array.isArray(doc?.messages) ? doc.messages : []).map((m) => ({
     role: m.role,
-    text: m.text,
+    text: m.role === 'user' ? stripContext(m.text) : m.text,
     at: m.at,
   }));
 
-module.exports = { MAX_MESSAGES, MAX_TITLE, deriveTitle, clipMessage, appendTurns, summarise, toMessages };
+module.exports = { MAX_MESSAGES, MAX_TITLE, deriveTitle, stripContext, clipMessage, appendTurns, summarise, toMessages };

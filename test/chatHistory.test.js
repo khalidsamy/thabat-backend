@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-  deriveTitle, appendTurns, summarise, toMessages, MAX_MESSAGES, MAX_TITLE,
+  deriveTitle, stripContext, appendTurns, summarise, toMessages, MAX_MESSAGES, MAX_TITLE,
 } = require('../src/utils/chatHistory');
 
 test('title comes from the first question and is bounded', () => {
@@ -52,4 +52,32 @@ test('redrawing a conversation keeps the order and the roles', () => {
     ],
   });
   assert.deepStrictEqual(messages.map((m) => m.role), ['user', 'model']);
+});
+
+// Stored before this fix: the account snapshot was baked into the question, so
+// titles and redrawn conversations carried it, bracket left open and cut off.
+const SNAPSHOT = 'خطتي النهاردة إيه؟\n\n(سياق من حسابي: السورة الحالية: سُورَةُ العَصۡرِ · نسبة الإتقان: 2% · الورد اليومي: 1 صفحة)';
+
+test('the account snapshot never reaches a title, a preview or a redrawn turn', () => {
+  assert.strictEqual(stripContext(SNAPSHOT), 'خطتي النهاردة إيه؟');
+  assert.strictEqual(deriveTitle(SNAPSHOT), 'خطتي النهاردة إيه؟');
+
+  const doc = {
+    _id: 'x',
+    title: SNAPSHOT,
+    lastMessageAt: new Date('2026-12-10T15:00:00Z'),
+    messages: [
+      { role: 'user', text: SNAPSHOT },
+      { role: 'model', text: 'خطتك النهاردة صفحة واحدة.' },
+    ],
+  };
+  const row = summarise(doc);
+  assert.strictEqual(row.title, 'خطتي النهاردة إيه؟');
+  assert.strictEqual(row.messageCount, 2);
+  assert.strictEqual(toMessages(doc)[0].text, 'خطتي النهاردة إيه؟');
+  assert.strictEqual(toMessages(doc)[1].text, 'خطتك النهاردة صفحة واحدة.');
+});
+
+test('a question without a snapshot is untouched', () => {
+  assert.strictEqual(stripContext('أقسم النهاردة إزاي؟'), 'أقسم النهاردة إزاي؟');
 });

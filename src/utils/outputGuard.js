@@ -10,9 +10,23 @@ const REFUSAL =
 const HARAKAT = /[\u064B-\u0652]/;
 const ARABIC_WORD = /[\u0621-\u064A]/;
 
-// Quran ornamental brackets, basmala ligature, and Quranic annotation marks
-// (pause signs, small letters) that only appear in mushaf text.
-const QURAN_MARKS = /[\uFD3E\uFD3F\uFDFD\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]/;
+// Ornamental brackets and the basmala ligature appear only in mushaf text, so
+// one of those is proof on its own.
+const STRONG_MARKS = /[\uFD3E\uFD3F\uFDFD]/;
+
+// Pause signs and small letters also mark mushaf text, but a single one proves
+// nothing: surah names are stored with them ("سُورَةُ العَصۡرِ"), and a plan
+// answer that names the surah the learner is on would otherwise be refused.
+// Two different marks in one reply, outside a surah name, is a quotation.
+const ANNOTATION_MARKS = /[\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]/g;
+
+// A surah name is a proper noun. Drop its diacritics before judging the reply,
+// so "سورة العصر" neither carries a mark nor builds a diacritised run.
+const stripSurahNames = (text) =>
+  text.replace(
+    /(سُ?ورَ?ةُ?\s+)([^\s،.:؛()«»،]+(?:\s+[^\s،.:؛()«»،]+)?)/g,
+    (_, lead, name) => lead + name.replace(/[\u064B-\u0652\u0670\u06D6-\u06ED]/g, '')
+  );
 
 const ATTRIBUTION = [
   /قال\s+(الله|ربنا)\s+(تعالى|سبحانه)/,
@@ -50,8 +64,11 @@ const hasDiacritisedRun = (text, minRun = 5) => {
 };
 
 const checkAssistantReply = (reply) => {
-  const text = String(reply || '');
-  if (QURAN_MARKS.test(text)) return { blocked: true, reason: 'quran_marks' };
+  const raw = String(reply || '');
+  if (STRONG_MARKS.test(raw)) return { blocked: true, reason: 'quran_marks' };
+  const text = stripSurahNames(raw);
+  const marks = new Set(text.match(ANNOTATION_MARKS) || []);
+  if (marks.size >= 2) return { blocked: true, reason: 'quran_marks' };
   if (hasDiacritisedRun(text)) return { blocked: true, reason: 'diacritised_run' };
   if (ATTRIBUTION.some((re) => re.test(text))) return { blocked: true, reason: 'attribution' };
   if (RULINGS.some((re) => re.test(text))) return { blocked: true, reason: 'ruling' };

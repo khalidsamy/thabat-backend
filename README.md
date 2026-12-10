@@ -36,14 +36,16 @@ Thabat is a specialized Quran memorization tracking and analytics platform desig
 - `GET /api/achievements` - Dynamically compute progress accomplishments (Protected)
 
 ### AI Assistant (Protected)
-- `POST /api/ai/chat` - Ask the coach a question; the first turn opens a conversation and later turns continue it when `conversationId` is sent
+- `POST /api/ai/chat` - Ask the coach a question; the first turn opens a conversation and later turns continue it when `conversationId` is sent. The account snapshot travels in an optional `context` field, never inside `message`, so the stored question is exactly what the user asked
 - `GET /api/ai/chat/conversations` - List the signed-in user's conversations, newest first (summaries only, never message bodies)
 - `GET /api/ai/chat/conversations/:id` - Open one conversation with its turns
 - `DELETE /api/ai/chat/conversations/:id` - Delete one of the caller's conversations
 - `POST /api/ai/transcribe` - Transcribe a recording (multipart `audio`)
 - `POST /api/ai/recite` - Check a recitation against the page (multipart `audio`, `surah`, `ayahFrom`, `ayahTo`)
 
-Every conversation query carries the signed-in user's id, so one account can never list, open or delete another's, even with a guessed id. A conversation keeps its newest 200 turns.
+Every conversation query carries the signed-in user's id, so one account can never list, open or delete another's, even with a guessed id. A conversation keeps its newest 200 turns. A question stored by an older build still carries an appended `(سياق من حسابي: ...)` block; the read path strips it, so titles, previews and reopened conversations show the question alone.
+
+The output guard (`src/utils/outputGuard.js`) refuses scripture, hadith, attributions and rulings on whatever the model returns. Surah names are exempt from its mushaf-mark rule: the app stores the current surah with its mushaf marks (`سُورَةُ العَصۡرِ`), and a plan answer that names it must not be mistaken for a quotation.
 
 ### Login rate limit
 

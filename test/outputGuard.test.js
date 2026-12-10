@@ -55,3 +55,12 @@ test('allows plan and encouragement replies', () => {
   allowed('');
   allowed(undefined);
 });
+
+// The bug found on the live app on 10 Dec: the app stores the current surah the
+// way the mushaf spells it ("سُورَةُ العَصۡرِ"), the model names it back in a plan
+// answer, and the whole reply was replaced with the refusal.
+test('allows a plan answer that names the surah the learner is on', () => {
+  allowed('خطتك النهاردة: كمّل صفحة من سُورَةُ العَصۡرِ، وراجع صفحتين قديمتين. اقسمها على ثلاث جلسات.');
+  allowed('سُورَةُ العَصۡرِ');
+  allowed('خطتك النهاردة: صفحة جديدة من سورة العصر، ومراجعة صفحتين. اقسمها على ثلاث جلسات.');
+});

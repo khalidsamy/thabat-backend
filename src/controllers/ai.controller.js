@@ -94,7 +94,11 @@ const rememberExchange = async ({ userId, conversationId, question, answer }) =>
 
 exports.chatWithCoach = async (req, res) => {
   try {
-    const { message, history, conversationId } = req.body;
+    const { message, history, conversationId, context } = req.body;
+
+    // The app sends the account snapshot beside the question, never inside it,
+    // so the question itself is what gets stored, titled and shown back.
+    const snapshot = typeof context === 'string' ? context.trim().slice(0, 600) : '';
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ success: false, message: 'Message is required.' });
@@ -122,12 +126,14 @@ exports.chatWithCoach = async (req, res) => {
       .filter(Boolean)
       .join('\n');
 
+    const asked = message.trim();
+
     const input = [
       transcript,
-      `المستخدم: ${message.trim()}`,
+      `المستخدم: ${asked}`,
       '',
       'بيانات المستخدم من قاعدة بيانات التطبيق (استخدمها فقط، ولا تخترع غيرها):',
-      userContext,
+      [snapshot ? `لقطة من شاشة المستخدم: ${snapshot}` : '', userContext].filter(Boolean).join('\n'),
     ].filter(Boolean).join('\n');
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -162,7 +168,7 @@ exports.chatWithCoach = async (req, res) => {
     const savedId = await rememberExchange({
       userId: req.user.userId,
       conversationId,
-      question: message.trim(),
+      question: asked,
       answer: reply,
     });
 
