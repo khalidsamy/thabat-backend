@@ -37,7 +37,7 @@ const authLimiter = rateLimit({
   handler: (req, res) => {
     res.status(429).json({
       success: false,
-      message: 'Too many attempts. Try again in 15 minutes.',
+      message: 'عدد كبير من المحاولات. حاول مرة أخرى بعد ربع ساعة.',
     });
   },
 });

@@ -60,7 +60,7 @@ test('ten failed attempts pass, the eleventh is limited', { skip }, async () => 
       const r = await post({ email: 'victim@example.com', password: 'wrong' }, '203.0.113.9');
       codes.push(r.status);
       if (i === 0) assert.strictEqual(r.body, '{"success":false,"message":"Invalid credentials"}');
-      if (i === 10) assert.match(r.body, /Too many attempts/);
+      if (i === 10) assert.match(r.body, /كبير من المحاولات/);
     }
     assert.deepStrictEqual(codes, [401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429]);
   });
