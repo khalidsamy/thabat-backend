@@ -225,6 +225,11 @@ exports.updateProgress = async (req, res, next) => {
     if (!progress) progress = new Progress({ user: req.user.userId });
 
     const totalPages = progress.totalMushafPages || 604;
+    // The pages being logged now are the ones that enter the consolidation
+    // ladder: day 1, 2, 4, 7 and 14 from today.
+    const firstNewPage = progress.currentPage + 1;
+    const newPageNumbers = [];
+    for (let p = firstNewPage; p < firstNewPage + pages && p <= totalPages; p += 1) newPageNumbers.push(p);
     progress.currentPage    = Math.min(progress.currentPage + pages, totalPages);
     progress.totalMemorized = Math.min(progress.totalMemorized + pages, totalPages);
 
@@ -292,6 +297,14 @@ exports.updateProgress = async (req, res, next) => {
     }
 
     await progress.save();
+
+    // Pages logged today enter the ladder now; nothing before today is backfilled.
+    try {
+      const { registerNewPages } = require('./consolidations.controller');
+      await registerNewPages(req.user.userId, newPageNumbers, today);
+    } catch (ladderErr) {
+      console.error('Consolidation ladder registration failed:', ladderErr.message);
+    }
 
     res.status(200).json({ success: true, progress });
   } catch (e) { next(e); }

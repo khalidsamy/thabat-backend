@@ -85,6 +85,7 @@ app.use(apiLimiter);
 app.use('/api/auth', require('./routes/auth.routes'));
 app.use('/api/progress', require('./routes/progress.routes'));
 app.use('/api/errors', require('./routes/errors.routes'));
+app.use('/api/consolidations', require('./routes/consolidations.routes'));
 app.use('/api/user', require('./routes/user.routes'));
 app.use('/api/community', require('./routes/community.routes'));
 app.use('/api/leaderboard', require('./routes/leaderboard.routes'));
