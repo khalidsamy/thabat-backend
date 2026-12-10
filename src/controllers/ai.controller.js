@@ -2,6 +2,8 @@ const { GoogleGenAI } = require('@google/genai');
 const Progress = require('../models/Progress.model');
 const User = require('../models/User.model');
 const { checkAssistantReply, REFUSAL } = require('../utils/outputGuard');
+const ChatConversation = require('../models/ChatConversation.model');
+const { deriveTitle, appendTurns, summarise, toMessages } = require('../utils/chatHistory');
 
 // Free-tier text model. Override with GEMINI_MODEL if Google renames it.
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -57,9 +59,42 @@ const buildUserContext = async (userId) => {
   return lines.join('\n');
 };
 
+/**
+ * Save one exchange. A failure here must never cost the user their answer, so
+ * it is logged and swallowed rather than thrown.
+ */
+const rememberExchange = async ({ userId, conversationId, question, answer }) => {
+  try {
+    const existing = conversationId
+      ? await ChatConversation.findOne({ _id: conversationId, user: userId })
+      : null;
+    const turns = [
+      { role: 'user', text: question },
+      { role: 'model', text: answer },
+    ];
+    if (existing) {
+      existing.messages = appendTurns(existing.messages, turns);
+      existing.lastMessageAt = new Date();
+      if (!existing.title) existing.title = deriveTitle(question);
+      await existing.save();
+      return String(existing._id);
+    }
+    const created = await ChatConversation.create({
+      user: userId,
+      title: deriveTitle(question),
+      messages: appendTurns([], turns),
+      lastMessageAt: new Date(),
+    });
+    return String(created._id);
+  } catch (error) {
+    console.error('[CHAT HISTORY] could not save exchange:', error?.message || error);
+    return conversationId || null;
+  }
+};
+
 exports.chatWithCoach = async (req, res) => {
   try {
-    const { message, history } = req.body;
+    const { message, history, conversationId } = req.body;
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return res.status(400).json({ success: false, message: 'Message is required.' });
@@ -119,17 +154,73 @@ exports.chatWithCoach = async (req, res) => {
 
     // Enforce the no-scripture / no-rulings rule on the output itself.
     const verdict = checkAssistantReply(text);
+    const reply = verdict.blocked ? REFUSAL : text;
     if (verdict.blocked) {
       console.warn('[AI GUARD] reply replaced, reason:', verdict.reason);
-      return res.status(200).json({ success: true, reply: REFUSAL });
     }
 
-    return res.status(200).json({ success: true, reply: text });
+    const savedId = await rememberExchange({
+      userId: req.user.userId,
+      conversationId,
+      question: message.trim(),
+      answer: reply,
+    });
+
+    return res.status(200).json({ success: true, reply, conversationId: savedId });
   } catch (error) {
     console.error('[AI ERROR]', error?.message || error);
     return res.status(500).json({
       success: false,
       message: 'نعتذر، المساعد الذكي غير متاح حاليًا.',
     });
+  }
+};
+
+
+/** GET /api/ai/chat/conversations - the list, newest first, no message bodies. */
+exports.listConversations = async (req, res) => {
+  try {
+    const docs = await ChatConversation.find({ user: req.user.userId })
+      .sort({ lastMessageAt: -1 })
+      .limit(50)
+      .lean();
+    return res.status(200).json({ success: true, conversations: docs.map(summarise) });
+  } catch (error) {
+    console.error('[CHAT HISTORY] list failed:', error?.message || error);
+    return res.status(500).json({ success: false, message: 'تعذّر تحميل المحادثات السابقة.' });
+  }
+};
+
+/** GET /api/ai/chat/conversations/:id - one conversation, ready to redraw. */
+exports.getConversation = async (req, res) => {
+  try {
+    const doc = await ChatConversation.findOne({
+      _id: req.params.id,
+      user: req.user.userId,
+    }).lean();
+    if (!doc) {
+      return res.status(404).json({ success: false, message: 'المحادثة غير موجودة.' });
+    }
+    return res.status(200).json({
+      success: true,
+      conversation: { id: String(doc._id), title: doc.title, messages: toMessages(doc) },
+    });
+  } catch (error) {
+    console.error('[CHAT HISTORY] read failed:', error?.message || error);
+    return res.status(500).json({ success: false, message: 'تعذّر تحميل المحادثة.' });
+  }
+};
+
+/** DELETE /api/ai/chat/conversations/:id - the user's own record, theirs to remove. */
+exports.deleteConversation = async (req, res) => {
+  try {
+    const result = await ChatConversation.deleteOne({
+      _id: req.params.id,
+      user: req.user.userId,
+    });
+    return res.status(200).json({ success: true, deleted: result.deletedCount === 1 });
+  } catch (error) {
+    console.error('[CHAT HISTORY] delete failed:', error?.message || error);
+    return res.status(500).json({ success: false, message: 'تعذّر حذف المحادثة.' });
   }
 };

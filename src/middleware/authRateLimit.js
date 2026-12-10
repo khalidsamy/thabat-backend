@@ -42,5 +42,34 @@ const authLimiter = rateLimit({
   },
 });
 
+/**
+ * The distributed backstop.
+ *
+ * The pair key above stops one place grinding one account. It cannot see the
+ * same account tried from many addresses at once, because each address brings
+ * its own budget. This second limiter keys on the email alone, so the account
+ * as a whole has a ceiling: thirty attempts in fifteen minutes, which is two a
+ * minute, slow enough that a botnet gains nothing and high enough that a
+ * person mistyping, or a family sharing a tablet, never meets it.
+ */
+const authEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    return email ? `email:${email}` : `address:${clientAddress(req)}`;
+  },
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      message: 'عدد كبير من المحاولات. حاول مرة أخرى بعد ربع ساعة.',
+    });
+  },
+});
+
 module.exports = authLimiter;
+module.exports.authEmailLimiter = authEmailLimiter;
 module.exports.clientAddress = clientAddress;

@@ -17,7 +17,7 @@ const withServer = async (fn) => {
   const limiter = require('../src/middleware/authRateLimit');
   const app = express();
   app.use(express.json());
-  app.post('/login', limiter, (req, res) => {
+  app.post('/login', limiter, limiter.authEmailLimiter, (req, res) => {
     if (req.body.password === 'right') return res.json({ success: true });
     return res.status(401).json({ success: false, message: 'Invalid credentials' });
   });
@@ -91,5 +91,19 @@ test('successful logins do not spend the budget', { skip }, async () => {
     }
     assert.strictEqual(codes[9], 401);
     assert.strictEqual(codes[10], 429);
+  });
+});
+
+test('one email tried from many addresses is capped per email', { skip }, async () => {
+  await withServer(async (post) => {
+    const codes = [];
+    for (let i = 0; i < 32; i++) {
+      const r = await post({ email: 'target@example.com', password: 'wrong' }, `198.51.100.${i + 1}`);
+      codes.push(r.status);
+    }
+    assert.strictEqual(codes[29], 401, 'thirty attempts are allowed');
+    assert.strictEqual(codes[30], 429, 'the thirty-first is stopped');
+    const otherEmail = await post({ email: 'bystander@example.com', password: 'wrong' }, '198.51.100.250');
+    assert.strictEqual(otherEmail.status, 401, 'another account is untouched');
   });
 });

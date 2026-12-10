@@ -35,7 +35,19 @@ Thabat is a specialized Quran memorization tracking and analytics platform desig
 - `GET /api/leaderboard` - Fetch the top globally active memorizers (Public)
 - `GET /api/achievements` - Dynamically compute progress accomplishments (Protected)
 
+### AI Assistant (Protected)
+- `POST /api/ai/chat` - Ask the coach a question; the first turn opens a conversation and later turns continue it when `conversationId` is sent
+- `GET /api/ai/chat/conversations` - List the signed-in user's conversations, newest first (summaries only, never message bodies)
+- `GET /api/ai/chat/conversations/:id` - Open one conversation with its turns
+- `DELETE /api/ai/chat/conversations/:id` - Delete one of the caller's conversations
+- `POST /api/ai/transcribe` - Transcribe a recording (multipart `audio`)
+- `POST /api/ai/recite` - Check a recitation against the page (multipart `audio`, `surah`, `ayahFrom`, `ayahTo`)
+
+Every conversation query carries the signed-in user's id, so one account can never list, open or delete another's, even with a guessed id. A conversation keeps its newest 200 turns.
+
 ### Login rate limit
+
+Two limiters, both answering in Arabic with a 429:
 
 `POST /api/auth/login` and `POST /api/auth/register` are guarded by `src/middleware/authRateLimit.js`: ten failed attempts per fifteen minutes, keyed on the client address (first `X-Forwarded-For` entry, set by Cloudflare) together with the email being tried. Successful sign-ins do not spend the budget, so a working login is never pushed out. A wrong password still returns the same `401 {"success":false,"message":"Invalid credentials"}`; only the attempt past the limit gets `429` with `{"success":false,"message":"Too many attempts. Try again in 15 minutes."}`.
 

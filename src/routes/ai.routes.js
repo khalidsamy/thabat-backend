@@ -1,6 +1,11 @@
 const express = require('express');
 const multer = require('multer');
-const { chatWithCoach } = require('../controllers/ai.controller');
+const {
+  chatWithCoach,
+  listConversations,
+  getConversation,
+  deleteConversation,
+} = require('../controllers/ai.controller');
 const { transcribeRecitation } = require('../controllers/transcription.controller');
 const { checkRecitationAudio } = require('../controllers/recite.controller');
 const { protect } = require('../middleware/auth.middleware');
@@ -54,6 +59,12 @@ const reciteLimiter = rateLimit({
 });
 
 router.post('/chat', protect, aiLimiter, chatWithCoach);
+
+// The user's own past conversations with the assistant. Protected and scoped to
+// the signed-in user; the list never carries message bodies.
+router.get('/chat/conversations', protect, listConversations);
+router.get('/chat/conversations/:id', protect, getConversation);
+router.delete('/chat/conversations/:id', protect, deleteConversation);
 router.post('/transcribe', protect, transcriptionLimiter, upload.single('audio'), transcribeRecitation);
 router.post('/recite', protect, reciteLimiter, upload.single('audio'), checkRecitationAudio);
 
