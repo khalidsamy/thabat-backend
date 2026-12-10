@@ -35,6 +35,10 @@ Thabat is a specialized Quran memorization tracking and analytics platform desig
 - `GET /api/leaderboard` - Fetch the top globally active memorizers (Public)
 - `GET /api/achievements` - Dynamically compute progress accomplishments (Protected)
 
+### Login rate limit
+
+`POST /api/auth/login` and `POST /api/auth/register` are guarded by `src/middleware/authRateLimit.js`: ten failed attempts per fifteen minutes, keyed on the client address (first `X-Forwarded-For` entry, set by Cloudflare) together with the email being tried. Successful sign-ins do not spend the budget, so a working login is never pushed out. A wrong password still returns the same `401 {"success":false,"message":"Invalid credentials"}`; only the attempt past the limit gets `429` with `{"success":false,"message":"Too many attempts. Try again in 15 minutes."}`.
+
 ## 5. Setup Instructions
 
 ### Prerequisites

@@ -1,0 +1,46 @@
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+
+/**
+ * The real client address. Traffic reaches us through Cloudflare, which writes
+ * the caller as the first X-Forwarded-For entry, so req.ip alone would put every
+ * visitor behind one edge into a single bucket.
+ */
+const clientAddress = (req) => {
+  const forwarded = req.headers['x-forwarded-for'];
+  const client = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
+  if (client) return client;
+  return typeof ipKeyGenerator === 'function' ? ipKeyGenerator(req.ip) : String(req.ip || 'unknown');
+};
+
+/**
+ * Brute-force guard for the credential endpoints.
+ *
+ * Ten failed attempts per fifteen minutes for one address and one email. The
+ * pair is the key so that a single account cannot be hammered from one place,
+ * and a shared office or carrier address does not lock everyone out because one
+ * person mistyped their password. Successful sign-ins do not spend the budget,
+ * so a legitimate user is never pushed out by their own working logins.
+ *
+ * The failure response for bad credentials is unchanged; only an attempt past
+ * the limit gets a 429.
+ */
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    return `${clientAddress(req)}|${email}`;
+  },
+  handler: (req, res) => {
+    res.status(429).json({
+      success: false,
+      message: 'Too many attempts. Try again in 15 minutes.',
+    });
+  },
+});
+
+module.exports = authLimiter;
+module.exports.clientAddress = clientAddress;
