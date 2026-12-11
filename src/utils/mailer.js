@@ -82,7 +82,7 @@ function encodeHeaderValue(value) {
 function encodeMessage({ to, subject, text }) {
   const headers = [
     `To: ${to}`,
-    `From: ${fromAddress()}`,
+    `From: ${encodeHeaderValue(senderName())} <${fromAddress()}>`,
     `Subject: ${encodeHeaderValue(subject)}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
