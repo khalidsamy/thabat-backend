@@ -10,6 +10,7 @@
  * GMAIL_REFRESH_TOKEN are set. canSend() is false until then, and every caller
  * must treat that as "cannot send" and say so, never as "sent".
  */
+const BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SEND_URL = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 
@@ -17,8 +18,17 @@ class MailNotConfigured extends Error {}
 
 const env = (name) => String(process.env[name] || '').trim();
 
+function brevoKey() {
+  return env('BREVO_API_KEY');
+}
+
 function canSend() {
+  if (brevoKey()) return true;
   return Boolean(env('GMAIL_CLIENT_ID') && env('GMAIL_CLIENT_SECRET') && env('GMAIL_REFRESH_TOKEN'));
+}
+
+function senderName() {
+  return env('MAIL_FROM_NAME') || 'Thabat';
 }
 
 /** The address the message is sent as. Never a secret. */
@@ -70,8 +80,32 @@ function encodeMessage({ to, subject, text }) {
   return Buffer.from(raw, 'utf8').toString('base64url');
 }
 
+/**
+ * Brevo over HTTPS. The sender address is verified once by the mailbox owner,
+ * so the shop can send as it without anyone signing in to the mailbox.
+ */
+async function sendViaBrevo({ to, subject, text }) {
+  const body = {
+    sender: { name: senderName(), email: fromAddress() },
+    to: [{ email: to }],
+    subject,
+    textContent: text,
+  };
+  const replyTo = replyToAddress();
+  if (replyTo) body.replyTo = { email: replyTo };
+  const response = await fetch(BREVO_URL, {
+    method: 'POST',
+    headers: { 'api-key': brevoKey(), 'Content-Type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    throw new MailNotConfigured(`the send was refused (${response.status})`);
+  }
+}
+
 async function send({ to, subject, text }) {
   if (!canSend()) throw new MailNotConfigured('no mail transport is configured');
+  if (brevoKey()) return sendViaBrevo({ to, subject, text });
   const token = await accessToken();
   const response = await fetch(SEND_URL, {
     method: 'POST',
@@ -99,12 +133,12 @@ async function sendPasswordReset({ to, link, code }) {
     '',
     'If you did not ask for this, ignore this message and nothing changes.',
     '',
-    'اختر كلمة سر جديدة لحسابك في ثبات. اللينك شغّال مرة واحدة، ولمدة 30 دقيقة:',
+    'اختر كلمة سر جديدة لحسابك في ثبات. الرابط صالح لمرة واحدة، ولمدة 30 دقيقة:',
     link,
     '',
-    `ولو تحب تكتب كود، ده كود شغّال مرة واحدة ولمدة 10 دقايق: ${code}`,
+    `وإن كنت تفضل كتابة كود، فهذا كود صالح لمرة واحدة ولمدة 10 دقائق: ${code}`,
     '',
-    'لو مطلبتهوش، اتجاهله ومش هيحصل أي حاجة.',
+    'إن لم تطلبه، تجاهل هذه الرسالة ولن يتغير أي شيء.',
   ].join('\n');
   await send({ to, subject: 'Thabat password reset / استعادة كلمة السر', text });
 }
