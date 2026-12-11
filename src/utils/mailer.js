@@ -64,12 +64,26 @@ async function accessToken() {
   return payload.access_token;
 }
 
+/**
+ * A header value as RFC 2047 encoded-words when it is not plain ASCII.
+ *
+ * A raw UTF-8 subject goes out as mojibake: the mailbox decodes the bytes as
+ * Latin-1, so "استعادة" arrives as "Ø§Ø³ØªØ¹Ø§Ø¯Ø©". Headers are not the body;
+ * they have no charset parameter, and the only way to carry non-ASCII is the
+ * encoded-word form.
+ */
+function encodeHeaderValue(value) {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x20-\x7E]*$/.test(value)) return value;
+  return `=?UTF-8?B?${Buffer.from(value, 'utf8').toString('base64')}?=`;
+}
+
 /** RFC 822 text, base64url encoded the way the Gmail API wants it. */
 function encodeMessage({ to, subject, text }) {
   const headers = [
     `To: ${to}`,
     `From: ${fromAddress()}`,
-    `Subject: ${subject}`,
+    `Subject: ${encodeHeaderValue(subject)}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: 8bit',
