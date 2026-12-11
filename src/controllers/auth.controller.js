@@ -1,6 +1,22 @@
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User.model');
+const PasswordReset = require('../models/PasswordReset.model');
+const mailer = require('../utils/mailer');
+
+// A code lives ten minutes, the link's token thirty, a code may be tried five
+// times, and a second message for the same account waits a minute. Same numbers
+// as Greenify, so the two shops behave the same way.
+const RESET_CODE_TTL_MINUTES = 10;
+const RESET_TOKEN_TTL_MINUTES = 30;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_RESEND_SECONDS = 60;
+
+const hashToken = (token) => crypto.createHash('sha256').update(token).digest('hex');
+
+const frontendUrl = () =>
+  (process.env.FRONTEND_URL || 'https://thabat-app-eight.vercel.app').replace(/\/$/, '');
 
 /**
  * @desc    Register a new user
@@ -112,6 +128,137 @@ exports.login = async (req, res, next) => {
         email: user.email,
       },
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Ask for a reset link and code
+ * @route   POST /api/auth/forgot-password
+ * @access  Public
+ *
+ * The answer says which of three things happened, because they need different
+ * next steps: a message went out, there is no account with that address, or the
+ * backend has no mailbox connected and cannot send anything. A row is written
+ * only after a message actually left, so nothing pretends to be delivered.
+ */
+exports.forgotPassword = async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'Please provide an email address' });
+    }
+
+    if (!mailer.canSend()) {
+      return res.status(200).json({ success: true, status: 'cannot_send', delivery: false });
+    }
+
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(200).json({ success: true, status: 'no_account', delivery: false });
+    }
+
+    const cutoff = new Date(Date.now() - RESET_RESEND_SECONDS * 1000);
+    const recent = await PasswordReset.findOne({ user: user._id, createdAt: { $gt: cutoff } });
+
+    if (!recent) {
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      const token = crypto.randomBytes(32).toString('hex');
+      const link = `${frontendUrl()}/reset-password?token=${token}`;
+
+      // Send first, store second: a failed send must not leave a row behind that
+      // makes the next request answer "sent" for a message nobody received.
+      try {
+        await mailer.sendPasswordReset({ to: user.email, link, code });
+      } catch (error) {
+        return res.status(200).json({ success: true, status: 'cannot_send', delivery: false });
+      }
+
+      await PasswordReset.create({
+        user: user._id,
+        codeHash: await bcrypt.hash(code, 10),
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MINUTES * 60 * 1000),
+        codeExpiresAt: new Date(Date.now() + RESET_CODE_TTL_MINUTES * 60 * 1000),
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      status: 'sent',
+      delivery: true,
+      expires_minutes: RESET_CODE_TTL_MINUTES,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Set a new password from a link token or a typed code
+ * @route   POST /api/auth/reset-password
+ * @access  Public
+ */
+exports.resetPassword = async (req, res, next) => {
+  try {
+    const newPassword = String(req.body?.newPassword || '');
+    const token = String(req.body?.token || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').trim();
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters long' });
+    }
+    if (!token && !(email && code)) {
+      return res.status(400).json({ success: false, message: 'A reset link or a code is required' });
+    }
+
+    // One answer for every failure, so the endpoint cannot be used to probe.
+    const invalid = () =>
+      res.status(400).json({ success: false, message: 'That link or code is not valid' });
+
+    const now = new Date();
+    let row = null;
+
+    if (token) {
+      row = await PasswordReset.findOne({ tokenHash: hashToken(token), usedAt: null, expiresAt: { $gt: now } });
+    } else {
+      const user = await User.findOne({ email });
+      if (user) {
+        row = await PasswordReset.findOne({
+          user: user._id,
+          usedAt: null,
+          codeExpiresAt: { $gt: now },
+        }).sort({ createdAt: -1 });
+      }
+      if (!row) return invalid();
+      if (row.attempts >= RESET_MAX_ATTEMPTS) {
+        return res.status(429).json({ success: false, message: 'Too many tries. Ask for a new code.' });
+      }
+      row.attempts += 1;
+      await row.save();
+      const matches = await bcrypt.compare(code, row.codeHash);
+      if (!matches) return invalid();
+    }
+
+    if (!row) return invalid();
+
+    const user = await User.findById(row.user).select('+passwordHash');
+    if (!user) return invalid();
+
+    user.passwordHash = await bcrypt.hash(newPassword, 12);
+    await user.save();
+
+    row.usedAt = new Date();
+    await row.save();
+    // Any other link or code already sent to this account stops working.
+    await PasswordReset.updateMany(
+      { user: user._id, usedAt: null },
+      { $set: { usedAt: new Date() } },
+    );
+
+    return res.status(200).json({ success: true, status: 'changed' });
   } catch (error) {
     next(error);
   }

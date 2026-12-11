@@ -12,4 +12,14 @@ const { authEmailLimiter } = authLimiter;
 router.post('/register', authLimiter, authEmailLimiter, authController.register);
 router.post('/login', authLimiter, authEmailLimiter, authController.login);
 
+// @route   POST /api/auth/forgot-password
+// @desc    Ask for a reset link and code
+// @access  Public
+router.post('/forgot-password', authLimiter, authEmailLimiter, authController.forgotPassword);
+
+// @route   POST /api/auth/reset-password
+// @desc    Set a new password from the link's token or the typed code
+// @access  Public
+router.post('/reset-password', authLimiter, authEmailLimiter, authController.resetPassword);
+
 module.exports = router;
