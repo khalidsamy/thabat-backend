@@ -114,3 +114,6 @@ last recitation with its score and date (from masteryHistory), and the last four
 logged history: how many days were logged, the page total, how long since the last entry, and the
 surahs listened to. The instruction tells the assistant to lead with those when asked to organise
 a day, describe progress, or choose what to review first.
+
+Also in this pass: the dead script `src/tmp/test_errors.js` is gone. It was a one-off probe left in
+the source tree; nothing imported it.
