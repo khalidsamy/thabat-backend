@@ -80,7 +80,7 @@ test('the last two weeks count the days he actually logged', () => {
     },
     now,
   });
-  assert.match(ctx, /آخر 14 يومًا: سجّل في 2 يومًا، بمجموع 3 صفحة/);
+  assert.match(ctx, /آخر 14 يومًا: سجّل في 2 من 14 يومًا، بمجموع 3 صفحة، و12 يومًا بلا تسجيل/);
   assert.match(ctx, /آخر تسجيل له كان منذ 3 أيام/);
   assert.match(ctx, /سور استمع لها مؤخرًا: Al-Mulk/);
   assert.ok(!ctx.includes('9 صفحة'), 'history outside the window must not be counted');

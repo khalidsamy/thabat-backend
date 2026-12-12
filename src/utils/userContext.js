@@ -124,7 +124,8 @@ const formatUserContext = ({ user, progress, ladder, now = new Date() }) => {
   // The last two weeks, so an answer can point at real days instead of mood.
   const r = recentHistory(p.history, now);
   if (r.loggedDays || r.totalPages) {
-    lines.push(`آخر ${r.windowDays} يومًا: سجّل في ${r.loggedDays} يومًا، بمجموع ${r.totalPages} صفحة`);
+    const missed = Math.max(0, r.windowDays - r.loggedDays);
+    lines.push(`آخر ${r.windowDays} يومًا: سجّل في ${r.loggedDays} من ${r.windowDays} يومًا، بمجموع ${r.totalPages} صفحة${missed ? `، و${missed} يومًا بلا تسجيل` : ''}`);
     if (r.gapDays !== null && r.gapDays >= 2) lines.push(`آخر تسجيل له كان منذ ${r.gapDays} أيام`);
     if (r.listened.length) lines.push(`سور استمع لها مؤخرًا: ${r.listened.join('، ')}`);
   }
