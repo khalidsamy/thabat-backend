@@ -1,6 +1,13 @@
 const PageConsolidation = require('../models/PageConsolidation.model');
 const { LADDER_DAYS, applyResult, dueOnForRung, startOfDay } = require('../utils/consolidationLadder');
 
+/**
+ * The JWT carries `userId`, not `_id`. Reading the token's _id here left the
+ * ladder query unscoped and matched nothing, which is why the block never
+ * appeared. Keep one accessor so the two agree.
+ */
+const ownerId = (req) => (req.user && (req.user.userId || req.user._id)) || null;
+
 const todayEnd = () => {
   const d = startOfDay(new Date());
   d.setHours(23, 59, 59, 999);
@@ -44,7 +51,7 @@ const registerNewPages = async (userId, pages, memorizedOn = new Date()) => {
 exports.getDue = async (req, res, next) => {
   try {
     const due = await PageConsolidation.find({
-      user: req.user._id,
+      user: ownerId(req),
       graduated: false,
       dueOn: { $lte: todayEnd() },
     })
@@ -76,7 +83,7 @@ exports.recordResult = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'A recitation score is required' });
     }
 
-    const doc = await PageConsolidation.findOne({ _id: req.params.id, user: req.user._id });
+    const doc = await PageConsolidation.findOne({ _id: req.params.id, user: ownerId(req) });
     if (!doc) return res.status(404).json({ success: false, message: 'Page not found on the ladder' });
 
     const outcome = applyResult({
@@ -107,3 +114,4 @@ exports.recordResult = async (req, res, next) => {
 };
 
 exports.registerNewPages = registerNewPages;
+exports.ownerId = ownerId;

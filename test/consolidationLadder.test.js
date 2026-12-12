@@ -41,3 +41,11 @@ test('passing the day-14 rung graduates the page off the ladder', () => {
   assert.strictEqual(out.graduated, true);
   assert.strictEqual(out.dueOn, null);
 });
+
+// The JWT carries userId, not _id. Reading _id left the ladder query unscoped.
+test('the ladder reads the owner from the token as userId', () => {
+  const { ownerId } = require('../src/controllers/consolidations.controller');
+  assert.strictEqual(ownerId({ user: { userId: 'abc' } }), 'abc');
+  assert.strictEqual(ownerId({ user: { _id: 'def' } }), 'def');
+  assert.strictEqual(ownerId({}), null);
+});
