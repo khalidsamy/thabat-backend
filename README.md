@@ -87,3 +87,12 @@ Titles saved before the snapshot moved out of the question were cut off at 60 ch
 they carry the snapshot with the closing bracket missing. `stripContext` now drops the block to
 the end of the text whether or not that bracket is there, so those rows read as the question
 alone.
+
+## 12 Dec 2026 - the ladder block never appeared
+
+`getDue` and `recordResult` read the owner as `req.user._id`, but the token carries `userId`
+(the middleware sets `req.user` to the decoded token). The query matched nothing, so the
+consolidation block stayed empty for every account even though the rows were being written.
+Both now go through one `ownerId(req)` accessor, with a test. Verified live: the block listed
+pages 11 and 12 at rung 1, recording a score moved page 12 to rung 1 with its next check on
+13 Dec, and the block dropped it.
