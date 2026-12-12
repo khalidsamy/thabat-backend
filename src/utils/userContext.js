@@ -25,7 +25,27 @@ const DIRECTION_TEXT = {
   },
 };
 
-const formatUserContext = ({ user, progress }) => {
+const DAY = 86400000;
+const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+
+/** The last fortnight of logged days, counted from the stored history. */
+const recentHistory = (history, now = new Date()) => {
+  const rows = Array.isArray(history) ? history : [];
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const from = new Date(today.getTime() - 13 * DAY);
+  const window = rows
+    .map((h) => ({ at: new Date(h.date), pages: Number(h.pages) || 0, listened: Array.isArray(h.listenedSurahs) ? h.listenedSurahs : [] }))
+    .filter((h) => !Number.isNaN(h.at.getTime()) && h.at >= from && h.at <= new Date(today.getTime() + DAY - 1))
+    .sort((a, b) => a.at - b.at);
+  const logged = window.filter((h) => h.pages > 0);
+  const totalPages = logged.reduce((sum, h) => sum + h.pages, 0);
+  const last = logged[logged.length - 1];
+  const gapDays = last ? Math.round((today - new Date(last.at.getFullYear(), last.at.getMonth(), last.at.getDate())) / DAY) : null;
+  const listened = window.flatMap((h) => h.listened).slice(-3).map((s) => s.surahName || s.surahNumber).filter(Boolean);
+  return { loggedDays: logged.length, totalPages, gapDays, listened, windowDays: 14 };
+};
+
+const formatUserContext = ({ user, progress, ladder, now = new Date() }) => {
   if (!user && !progress) return 'لا توجد بيانات محفوظة لهذا المستخدم بعد.';
   const lines = [];
   const u = user || {};
@@ -82,7 +102,34 @@ const formatUserContext = ({ user, progress }) => {
   }
   if (p.lastUpdate) lines.push(`آخر تحديث: ${new Date(p.lastUpdate).toISOString().slice(0, 10)}`);
 
+  // What is due to be consolidated today, from the ladder itself.
+  const due = Array.isArray(ladder) ? ladder : [];
+  if (due.length) {
+    const pages = due.slice(0, 10).map((d) => `صفحة ${d.page} (التثبيت ${Number(d.rung || 0) + 1})`);
+    lines.push(`تثبيت مستحق اليوم: ${pages.join('، ')}`);
+  } else {
+    lines.push('تثبيت مستحق اليوم: لا شيء');
+  }
+
+  // The last recitation the app recorded, and how the recent ones went.
+  const scores = Array.isArray(u.masteryHistory) ? u.masteryHistory : [];
+  if (scores.length) {
+    const last = scores[scores.length - 1];
+    lines.push(`آخر تسميع: سورة ${last.surah} بدرجة ${last.score}% يوم ${dayKey(last.date)}`);
+    const recent = scores.slice(-5);
+    const avg = Math.round(recent.reduce((sum, s) => sum + (Number(s.score) || 0), 0) / recent.length);
+    if (recent.length > 1) lines.push(`متوسط آخر ${recent.length} تسميعات: ${avg}%`);
+  }
+
+  // The last two weeks, so an answer can point at real days instead of mood.
+  const r = recentHistory(p.history, now);
+  if (r.loggedDays || r.totalPages) {
+    lines.push(`آخر ${r.windowDays} يومًا: سجّل في ${r.loggedDays} يومًا، بمجموع ${r.totalPages} صفحة`);
+    if (r.gapDays !== null && r.gapDays >= 2) lines.push(`آخر تسجيل له كان منذ ${r.gapDays} أيام`);
+    if (r.listened.length) lines.push(`سور استمع لها مؤخرًا: ${r.listened.join('، ')}`);
+  }
+
   return lines.join('\n');
 };
 
-module.exports = { formatUserContext, DEFAULT_TARGET_SURAH };
+module.exports = { formatUserContext, recentHistory, DEFAULT_TARGET_SURAH };

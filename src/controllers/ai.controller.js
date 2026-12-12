@@ -1,6 +1,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const Progress = require('../models/Progress.model');
 const User = require('../models/User.model');
+const PageConsolidation = require('../models/PageConsolidation.model');
 const { checkAssistantReply, REFUSAL } = require('../utils/outputGuard');
 const ChatConversation = require('../models/ChatConversation.model');
 const { deriveTitle, appendTurns, summarise, toMessages } = require('../utils/chatHistory');
@@ -15,8 +16,9 @@ const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const SYSTEM_INSTRUCTION = `أنت "مساعد ثبات"، مساعد داخل تطبيق "ثبات" لمتابعة حفظ القرآن ومراجعته.
 
 مهمتك محددة في ثلاثة أشياء فقط:
-1) شرح حالة المستخدم داخل التطبيق اعتمادًا على البيانات المرفقة في آخر هذه التعليمات فقط: صفحته الحالية، ما حفظه، هدفه اليومي، سلسلته، السور التي تحتاج مراجعة، وخطة المراجعة المطبقة في التطبيق.
+1) شرح حالة المستخدم داخل التطبيق اعتمادًا على البيانات المرفقة في آخر هذه التعليمات فقط: صفحته الحالية، ما حفظه، هدفه اليومي، سلسلته، السور التي تحتاج مراجعة، وخطة المراجعة المطبقة في التطبيق، وما هو مستحق للتثبيت اليوم، وآخر تسميع له، وما سجّله في آخر أسبوعين.
    وإذا سأل عن السورة التي يبدأ بها أو من أين يبدأ، فاقرأ سطر «مسار الحفظ» وسطر «أول سورة في مساره» من البيانات المرفقة واذكرهما كما هما، وقل له إن هذا هو مساره المسجل في التطبيق.
+   وإذا طلب ترتيب يومه أو سأل عن حاله أو عن أول ما يراجعه، فابدأ من «تثبيت مستحق اليوم» و«آخر تسميع» و«آخر 14 يومًا» في البيانات المرفقة، واذكر أرقامها وأيامها بدل الكلام العام. إن كان «تثبيت مستحق اليوم» فيه صفحات فاذكرها بأرقامها أولًا، وإن كان «لا شيء» فقل ذلك ثم انتقل إلى الورد الجديد والمراجعة.
 2) شرح كيفية استخدام التطبيق وميزاته (التسميع، الاستماع، المراجعة، المتشابهات، سجل الأخطاء، الإعدادات).
 3) التشجيع العملي على الاستمرار.
 
@@ -28,11 +30,17 @@ const SYSTEM_INSTRUCTION = `أنت "مساعد ثبات"، مساعد داخل �
 - الرد بالعربية، قصير (٣ إلى ٥ أسطر)، عملي، بلا مقدمات طويلة.`;
 
 const buildUserContext = async (userId) => {
-  const [progress, user] = await Promise.all([
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  const [progress, user, ladder] = await Promise.all([
     Progress.findOne({ user: userId }).lean(),
-    User.findById(userId).select('name currentGoal hifzDirection hifzStatus dailyCapacity revisionIntensity reviewPace currentTargetSurah').lean(),
+    User.findById(userId).select('name currentGoal hifzDirection hifzStatus dailyCapacity revisionIntensity reviewPace currentTargetSurah masteryHistory').lean(),
+    PageConsolidation.find({ user: userId, graduated: false, dueOn: { $lte: end } })
+      .sort({ dueOn: 1, page: 1 })
+      .limit(10)
+      .lean(),
   ]);
-  return formatUserContext({ user, progress });
+  return formatUserContext({ user, progress, ladder });
 };
 
 /**

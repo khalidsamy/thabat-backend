@@ -106,3 +106,11 @@ at Al-Baqarah page 1. `hifzDirection` is now stored, and the assistant's context
 for من النهاية, البقرة for من البداية), the next page in that direction, and the real progress.
 The default target surah is no longer sent as if the user had chosen it, and an unrecorded path
 is reported as unrecorded rather than guessed.
+
+## 12 Dec 2026 - the assistant sees the ladder and the last two weeks
+
+The context builder now also reads what is due for consolidation today (from the ladder), the
+last recitation with its score and date (from masteryHistory), and the last fourteen days of
+logged history: how many days were logged, the page total, how long since the last entry, and the
+surahs listened to. The instruction tells the assistant to lead with those when asked to organise
+a day, describe progress, or choose what to review first.
