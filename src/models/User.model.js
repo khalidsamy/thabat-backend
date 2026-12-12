@@ -28,6 +28,15 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
 
+    // Bumped whenever every session for this account has to stop: a password
+    // reset, a password change, or the account being deleted. The token carries
+    // the version it was minted against, and the middleware refuses a token
+    // whose version no longer matches the account.
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+
     setupCompleted: {
       type: Boolean,
       default: false,

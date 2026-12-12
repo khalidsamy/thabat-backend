@@ -1,10 +1,18 @@
-const jwt = require('jsonwebtoken');
+const { verifyUserToken } = require('../utils/tokens');
+const User = require('../models/User.model');
 
 /**
- * @desc    Middleware to protect routes by verifying JWT
- * @returns 401 if token is missing or invalid
+ * @desc    Middleware to protect routes by verifying the user's token
+ * @returns 401 if the token is missing, invalid, or no longer matches the account
+ *
+ * The signature check is not enough on its own. A token stays valid for seven
+ * days, so two things have to be able to end it early: the person resetting
+ * their password, and the account being deleted. Both are answered by asking
+ * the account for its current tokenVersion on each request. That is one
+ * indexed lookup, and it is the difference between "the token is well formed"
+ * and "this account still says the token is good".
  */
-exports.protect = (req, res, next) => {
+exports.protect = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -23,17 +31,39 @@ exports.protect = (req, res, next) => {
     });
   }
 
+  let decoded;
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    req.user = decoded;
-
-    next();
+    decoded = verifyUserToken(token);
   } catch (error) {
     console.error('[AUTH ERROR] Token verification failed:', error.message);
     return res.status(401).json({
       success: false,
       message: 'Not authorized, token failed',
     });
+  }
+
+  try {
+    const account = await User.findById(decoded.userId).select('tokenVersion').lean();
+
+    if (!account) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized, this account no longer exists',
+      });
+    }
+
+    if ((account.tokenVersion || 0) !== (decoded.tokenVersion || 0)) {
+      return res.status(401).json({
+        success: false,
+        message: 'Your session has ended. Please log in again.',
+      });
+    }
+
+    // The handlers only ever read the id off the token, so that is all this
+    // carries forward. Nothing else from the token becomes request state.
+    req.user = { userId: decoded.userId };
+    return next();
+  } catch (error) {
+    return next(error);
   }
 };

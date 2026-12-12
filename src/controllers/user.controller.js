@@ -1,6 +1,8 @@
 const bcrypt = require('bcrypt');
 const User = require('../models/User.model');
 const Progress = require('../models/Progress.model');
+const { signUserToken } = require('../utils/tokens');
+const { deleteAccount: deleteAccountRows } = require('../services/accountDeletion');
 
 /**
  * @desc    Get current user profile
@@ -135,11 +137,60 @@ exports.changePassword = async (req, res, next) => {
     }
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
+    // Changing the password ends every other session. The device doing the
+    // change gets a fresh token in this response, so it stays signed in while
+    // any other device holding an older token is signed out.
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
     return res.status(200).json({
       success: true,
       message: 'Password changed successfully.',
+      token: signUserToken(user),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * @desc    Delete the signed-in account and every row that belongs to it
+ * @route   DELETE /api/user/account
+ * @access  Private
+ *
+ * The password is asked for even though the caller already holds a token:
+ * this is the one action in the app that cannot be undone, and a borrowed
+ * session should not be enough to end someone's account.
+ */
+exports.deleteAccount = async (req, res, next) => {
+  try {
+    const password = String(req.body?.password || '');
+
+    if (!password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Your password is required to delete the account.',
+      });
+    }
+
+    const user = await User.findById(req.user.userId).select('+passwordHash');
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    const matches = await bcrypt.compare(password, user.passwordHash);
+
+    if (!matches) {
+      return res.status(401).json({ success: false, message: 'That password is not correct.' });
+    }
+
+    const removed = await deleteAccountRows(user._id);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Your account and everything in it has been deleted.',
+      removed,
     });
   } catch (error) {
     return next(error);

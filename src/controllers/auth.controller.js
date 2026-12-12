@@ -1,9 +1,9 @@
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const User = require('../models/User.model');
 const PasswordReset = require('../models/PasswordReset.model');
 const mailer = require('../utils/mailer');
+const { signUserToken } = require('../utils/tokens');
 
 // A code lives ten minutes, the link's token thirty, a code may be tried five
 // times, and a second message for the same account waits a minute. Same numbers
@@ -115,8 +115,7 @@ exports.login = async (req, res, next) => {
       });
     }
 
-    const payload = { userId: user._id };
-    const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = signUserToken({ _id: user._id, tokenVersion: user.tokenVersion });
 
     res.status(200).json({
       success: true,
@@ -248,6 +247,9 @@ exports.resetPassword = async (req, res, next) => {
     if (!user) return invalid();
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
+    // Every session that was open before this reset stops working now. Someone
+    // resetting a password is often doing it because another person had access.
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
     row.usedAt = new Date();
