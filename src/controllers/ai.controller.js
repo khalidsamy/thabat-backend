@@ -4,6 +4,7 @@ const User = require('../models/User.model');
 const { checkAssistantReply, REFUSAL } = require('../utils/outputGuard');
 const ChatConversation = require('../models/ChatConversation.model');
 const { deriveTitle, appendTurns, summarise, toMessages } = require('../utils/chatHistory');
+const { formatUserContext } = require('../utils/userContext');
 
 // Free-tier text model. Override with GEMINI_MODEL if Google renames it.
 const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
@@ -28,35 +29,9 @@ const SYSTEM_INSTRUCTION = `أنت "مساعد ثبات"، مساعد داخل �
 const buildUserContext = async (userId) => {
   const [progress, user] = await Promise.all([
     Progress.findOne({ user: userId }).lean(),
-    User.findById(userId).select('name currentGoal dailyCapacity revisionIntensity reviewPace currentTargetSurah hifzStatus').lean(),
+    User.findById(userId).select('name currentGoal hifzDirection hifzStatus dailyCapacity revisionIntensity reviewPace currentTargetSurah').lean(),
   ]);
-
-  if (!progress && !user) return 'لا توجد بيانات محفوظة لهذا المستخدم بعد.';
-
-  const lines = [];
-  if (user?.name) lines.push(`الاسم: ${user.name}`);
-  if (user?.currentGoal) lines.push(`الهدف الحالي: ${user.currentGoal}`);
-  if (user?.currentTargetSurah) lines.push(`السورة المستهدفة: ${user.currentTargetSurah}`);
-  if (user?.dailyCapacity?.pages) lines.push(`القدر اليومي: ${user.dailyCapacity.pages} صفحة`);
-  if (user?.revisionIntensity) lines.push(`شدة المراجعة: ${user.revisionIntensity}`);
-  if (user?.reviewPace) lines.push(`إيقاع المراجعة: ${user.reviewPace}`);
-
-  if (progress) {
-    lines.push(`الصفحة الحالية: ${progress.currentPage} من ${progress.totalMushafPages}`);
-    lines.push(`إجمالي المحفوظ: ${progress.totalMemorized} صفحة`);
-    lines.push(`الهدف اليومي المسجل: ${progress.dailyTarget} صفحة`);
-    lines.push(`أنجز اليوم: ${progress.doneToday} صفحة`);
-    lines.push(`السلسلة الحالية: ${progress.streak} يوم، وأطول سلسلة: ${progress.longestStreak} يوم`);
-    lines.push(`مراجعة اليوم: ${progress.revisionCompletedToday ? 'تمت' : 'لم تتم بعد'} (الهدف: ${progress.revisionGoal})`);
-    lines.push(`عدد الختمات: ${progress.khatmasCompleted}`);
-    if (Array.isArray(progress.weakSurahs) && progress.weakSurahs.length) {
-      const weak = progress.weakSurahs.slice(0, 8).map((s) => `${s.surahName || s.surahNumber} (${s.errorCount} خطأ)`);
-      lines.push(`سور تحتاج مراجعة: ${weak.join('، ')}`);
-    }
-    if (progress.lastUpdate) lines.push(`آخر تحديث: ${new Date(progress.lastUpdate).toISOString().slice(0, 10)}`);
-  }
-
-  return lines.join('\n');
+  return formatUserContext({ user, progress });
 };
 
 /**

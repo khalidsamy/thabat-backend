@@ -36,6 +36,13 @@ const userSchema = new mongoose.Schema(
       juzCount: { type: Number, default: 0 },
       surahs: [{ type: Number }],
     },
+    // Which way the user is memorising. Setup has always asked this; the API
+    // used to drop it, which left the assistant with no plan to read.
+    hifzDirection: {
+      type: String,
+      enum: ['START_FROM_BEGINNING', 'START_FROM_END'],
+      default: null,
+    },
     currentGoal: {
       type: String,
       enum: ['MEMORIZING_NEW', 'REVIEWING_OLD'],

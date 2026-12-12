@@ -96,3 +96,13 @@ consolidation block stayed empty for every account even though the rows were bei
 Both now go through one `ownerId(req)` accessor, with a test. Verified live: the block listed
 pages 11 and 12 at rung 1, recording a score moved page 12 to rung 1 with its next check on
 13 Dec, and the block dropped it.
+
+## 12 Dec 2026 - the assistant reads the user's real plan
+
+Setup has always asked which way the user is memorising, and `PATCH /user/profile` silently
+dropped it, so the assistant only ever saw the schema default and told an end-first user to start
+at Al-Baqarah page 1. `hifzDirection` is now stored, and the assistant's context is built by
+`src/utils/userContext.js`, which states the path, the first surah of that path (الناس then الفلق
+for من النهاية, البقرة for من البداية), the next page in that direction, and the real progress.
+The default target surah is no longer sent as if the user had chosen it, and an unrecorded path
+is reported as unrecorded rather than guessed.

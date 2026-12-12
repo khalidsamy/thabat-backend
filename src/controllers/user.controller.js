@@ -39,6 +39,7 @@ exports.updateProfile = async (req, res, next) => {
       reviewPace, 
       setupCompleted, 
       hifzStatus, 
+      hifzDirection,
       currentGoal, 
       dailyCapacity, 
       revisionIntensity 
@@ -60,6 +61,7 @@ exports.updateProfile = async (req, res, next) => {
     if (reviewPace !== undefined) user.reviewPace = reviewPace;
     if (setupCompleted !== undefined) user.setupCompleted = setupCompleted;
     if (hifzStatus !== undefined) user.hifzStatus = hifzStatus;
+    if (hifzDirection !== undefined) user.hifzDirection = hifzDirection;
     if (currentGoal !== undefined) user.currentGoal = currentGoal;
     if (dailyCapacity !== undefined) user.dailyCapacity = dailyCapacity;
     
