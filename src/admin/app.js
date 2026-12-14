@@ -12,6 +12,7 @@
  */
 const crypto = require('crypto');
 const express = require('express');
+const mongoose = require('mongoose');
 const rateLimit = require('express-rate-limit');
 
 const AdminIdentity = require('../models/AdminIdentity.model');
@@ -25,13 +26,29 @@ const {
   clearCookie,
   readCookie,
 } = require('./session');
-const { loginPage, dashboardPage, accountsPage, ADMIN_CSS } = require('./pages');
+const {
+  loginPage,
+  dashboardPage,
+  accountsPage,
+  announcementsPage,
+  changesPage,
+  ADMIN_CSS,
+} = require('./pages');
 const { overview } = require('./data/overview');
 const { listAccounts } = require('./data/accounts');
+const announcements = require('./data/announcements');
+const changes = require('./data/changes');
 
 const GENERIC = 'تعذّر الدخول بهذه البيانات.';
 const EXPIRED = 'انتهت المدة. ابدأ من جديد.';
 const lockedMessage = (minutes) => `الباب مقفول مؤقتًا. أعد المحاولة بعد ${minutes} دقيقة.`;
+
+const DRAFT_ERRORS = {
+  'title-missing': 'العنوان مطلوب.',
+  'title-long': 'العنوان أطول من ٨٠ حرفًا.',
+  'body-missing': 'النص مطلوب.',
+  'body-long': 'النص أطول من ٤٠٠ حرف.',
+};
 
 const buildAdminApp = () => {
   const app = express();
@@ -206,6 +223,119 @@ const buildAdminApp = () => {
   // The compiled stylesheet, with its licence notice, as its own response.
   app.get('/assets/admin.css', (req, res) => {
     res.type('text/css').send(ADMIN_CSS);
+  });
+
+
+  /* ---------------- announcements: draft, publish, remove ---------------- */
+
+  const withSession = async (req, res, work) => {
+    const current = await currentSession(req);
+    if (!current) {
+      res.type('html').send(loginPage({ base: base(req), nonce: res.locals.nonce }));
+      return null;
+    }
+    return work(current);
+  };
+
+  const showAnnouncements = async (req, res, extra = {}) => {
+    const board = await announcements.board();
+    res.type('html').send(announcementsPage({
+      base: base(req),
+      nonce: res.locals.nonce,
+      preview,
+      ...board,
+      ...extra,
+    }));
+  };
+
+  app.get('/announcements', async (req, res, next) => {
+    try {
+      await withSession(req, res, () => showAnnouncements(req, res, {}));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Saving a draft is a write, and it is the only one this screen allows before
+  // publishing. Nothing here reaches a person using the app.
+  app.post('/announcements/draft', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const out = await announcements.saveDraft({
+          title: req.body && req.body.title,
+          body: req.body && req.body.body,
+          actor: current.identity.username,
+        });
+
+        if (!out.ok) {
+          return showAnnouncements(req, res, {
+            error: DRAFT_ERRORS[out.reason] || 'تعذّر حفظ المسودة.',
+            values: { title: out.title, body: out.body },
+          });
+        }
+
+        return showAnnouncements(req, res, { notice: 'حُفظت المسودة. لم يُنشر شيء بعد.' });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/announcements/publish', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const raw = req.body && req.body.id;
+        const out = await announcements.publish({
+          id: mongoose.isValidObjectId(raw) ? raw : null,
+          actor: current.identity.username,
+        });
+
+        if (!out.ok) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
+
+        return showAnnouncements(req, res, {
+          notice: out.retired
+            ? `نُشر الإعلان، وأُزيل الإعلان السابق «${out.retired}».`
+            : 'نُشر الإعلان. سيظهر لمن يفتح التطبيق.',
+        });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/announcements/remove', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const raw = req.body && req.body.id;
+        const out = await announcements.remove({
+          id: mongoose.isValidObjectId(raw) ? raw : null,
+          actor: current.identity.username,
+        });
+
+        if (!out.ok) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+        return showAnnouncements(req, res, { notice: 'أُزيل الإعلان. التطبيق لا يعرض شيئًا الآن.' });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /* ---------------- the change log ---------------- */
+
+  app.get('/changes', async (req, res, next) => {
+    try {
+      await withSession(req, res, async () => {
+        const listed = await changes.history({ page: Number((req.query && req.query.page) || 1) || 1 });
+        res.type('html').send(changesPage({
+          base: base(req),
+          nonce: res.locals.nonce,
+          preview,
+          ...listed,
+        }));
+      });
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.get('/api/session', async (req, res, next) => {

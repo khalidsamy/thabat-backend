@@ -70,7 +70,7 @@ const day = (value) => {
   return `<bdi>${escapeHtml(new Date(value).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }))}</bdi>`;
 };
 
-const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="rounded-full px-3.5 py-1.5 text-sm transition-colors ${active
+const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs transition-colors sm:px-3.5 sm:text-sm ${active
   ? 'bg-raised font-semibold text-text'
   : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}</a>`;
 
@@ -99,6 +99,8 @@ const shell = ({ title, nonce, body, base, active, preview, assetBase }) => {
     <nav aria-label="الأقسام" class="ms-auto flex items-center gap-1 rounded-full border border-line bg-surface p-1">
       ${navLink(`${base}/`, 'نظرة عامة', active === 'overview')}
       ${navLink(`${base}/accounts`, 'الحسابات', active === 'accounts')}
+      ${navLink(`${base}/announcements`, 'الإعلانات', active === 'announcements')}
+      ${navLink(`${base}/changes`, 'السجل', active === 'changes')}
     </nav>
   </header>` : ''}
   <main class="flex-1">
@@ -410,4 +412,186 @@ const pagerButton = (base, q, target, label) => `<form method="post" action="${e
   <button type="submit" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">${escapeHtml(label)}</button>
 </form>`;
 
-module.exports = { loginPage, dashboardPage, accountsPage, escapeHtml, ADMIN_CSS };
+
+/* ------------------------------------------------------------------ */
+/* Announcements: write one, see how it looks, publish or take it down. */
+/* ------------------------------------------------------------------ */
+
+const ANNOUNCEMENT_LABEL = {
+  'announcement.draft': 'مسودة محفوظة',
+  'announcement.publish': 'نشر إعلان',
+  'announcement.retire': 'إزالة إعلان سابق',
+  'announcement.remove': 'إزالة إعلان',
+};
+
+const noticeBar = (notice) => (notice
+  ? `<p class="mb-4 rounded-2xl border border-accent/40 bg-raised px-4 py-3 text-sm text-soft" role="status">${escapeHtml(notice)}</p>`
+  : '');
+
+const bannerPreview = (announcement) => `<div class="rounded-2xl border border-accent/30 bg-raised p-4">
+  <div class="flex items-start justify-between gap-3">
+    <div class="min-w-0">
+      <p class="font-semibold">${escapeHtml(announcement.title)}</p>
+      <p class="mt-1.5 text-sm leading-6 text-soft">${escapeHtml(announcement.body)}</p>
+    </div>
+    <span aria-hidden="true" class="shrink-0 text-muted">✕</span>
+  </div>
+</div>`;
+
+const stateChip = (state) => {
+  const map = {
+    draft: ['مسودة', 'border-line text-muted'],
+    live: ['منشور', 'border-accent/50 text-accent'],
+    archived: ['مؤرشف', 'border-line text-muted'],
+  };
+  const [label, tone] = map[state] || map.draft;
+  return `<span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${tone}">${label}</span>`;
+};
+
+const announcementsPage = ({
+  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null,
+}) => {
+  const title = values ? values.title : (draft ? draft.title : '');
+  const body = values ? values.body : (draft ? draft.body : '');
+  const remaining = 400 - String(body || '').length;
+
+  const archivedList = archived.length
+    ? `<ul class="mt-3 grid gap-2">
+      ${archived.map((row) => `<li class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3.5 py-2.5 text-sm">
+        <span class="min-w-0 truncate text-soft">${escapeHtml(row.title)}</span>
+        <span class="text-xs text-muted">${stamp(row.archivedAt)}</span>
+      </li>`).join('')}
+    </ul>`
+    : '<p class="mt-3 text-sm text-muted">لا يوجد إعلان مؤرشف بعد.</p>';
+
+  return shell({
+    title: 'الإعلانات',
+    nonce,
+    base,
+    preview,
+    active: 'announcements',
+    body: `
+<h1 class="sr-only">الإعلانات</h1>
+${noticeBar(notice)}
+${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 text-sm text-rose" role="alert">${escapeHtml(error)}</p>` : ''}
+
+<div class="grid gap-4 lg:grid-cols-2">
+  <section class="${card} p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-sm font-semibold text-muted">إعلان جديد</h2>
+      ${draft ? stateChip('draft') : '<span class="text-xs text-muted">لم تُحفظ مسودة بعد</span>'}
+    </div>
+    <form method="post" action="${escapeHtml(base)}/announcements/draft" class="mt-4 grid gap-3">
+      <label class="flex flex-col gap-1.5 text-sm text-soft">العنوان
+        <input name="title" value="${escapeHtml(title)}" maxlength="80" required
+          class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text placeholder:text-muted focus:border-line-strong">
+      </label>
+      <label class="flex flex-col gap-1.5 text-sm text-soft">النص
+        <textarea name="body" rows="4" maxlength="400" required
+          class="w-full rounded-xl border border-line bg-ink px-3.5 py-3 text-base leading-7 text-text placeholder:text-muted focus:border-line-strong">${escapeHtml(body)}</textarea>
+      </label>
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">حفظ المسودة</button>
+        <span class="text-xs text-muted">${escapeHtml(ar(Math.max(0, remaining)))} حرفًا متبقيًا</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="${card} p-5">
+    <h2 class="text-sm font-semibold text-muted">كما يظهر داخل التطبيق</h2>
+    <div class="mt-3">
+      ${title || body
+    ? bannerPreview({ title: title || 'بلا عنوان', body: body || '…' })
+    : '<p class="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">اكتب عنوانًا ونصًا لتراه هنا.</p>'}
+    </div>
+    <p class="mt-3 text-xs leading-6 text-muted">هذه معاينة داخل اللوحة. ظهوره للناس داخل التطبيق خطوة لاحقة، وغير مفعّلة الآن.</p>
+    ${draft ? `<form method="post" action="${escapeHtml(base)}/announcements/publish" class="mt-3">
+      <input type="hidden" name="id" value="${escapeHtml(String(draft._id))}">
+      <button type="submit" data-confirm="سيظهر هذا الإعلان لكل من يفتح التطبيق. أنشر؟"
+        class="h-11 rounded-xl border border-accent/50 px-5 text-sm font-semibold text-accent transition-colors hover:bg-raised">نشر الآن</button>
+    </form>` : ''}
+  </section>
+</div>
+
+<section class="${card} mt-4 p-5">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h2 class="text-sm font-semibold text-muted">المنشور الآن</h2>
+    ${live ? stateChip('live') : ''}
+  </div>
+  ${live
+    ? `<div class="mt-3">${bannerPreview(live)}</div>
+      <div class="mt-3 flex flex-wrap items-center gap-3">
+        <form method="post" action="${escapeHtml(base)}/announcements/remove">
+          <input type="hidden" name="id" value="${escapeHtml(String(live._id))}">
+          <button type="submit" data-confirm="سيُزال الإعلان من التطبيق. أُزيل؟"
+            class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إزالة</button>
+        </form>
+        <span class="text-xs text-muted">نُشر ${stamp(live.publishedAt)}</span>
+      </div>`
+    : '<p class="mt-3 text-sm text-muted">لا يوجد إعلان منشور الآن. التطبيق لا يعرض شيئًا.</p>'}
+  <div class="mt-5 border-t border-line pt-4">
+    <h3 class="text-sm font-semibold text-muted">آخر ما أُزيل</h3>
+    ${archivedList}
+  </div>
+</section>
+
+<script nonce="${nonce}">
+(function () {
+  document.querySelectorAll('[data-confirm]').forEach(function (button) {
+    button.addEventListener('click', function (event) {
+      if (!window.confirm(button.getAttribute('data-confirm'))) event.preventDefault();
+    });
+  });
+})();
+</script>`,
+  });
+};
+
+/* ------------------------------------------------------------------ */
+/* The change log: what the owner did, newest first, never edited.      */
+/* ------------------------------------------------------------------ */
+
+const changesPage = ({ base, nonce, preview = false, rows = [], page = 1, pages = 1 }) => {
+  const rowsHtml = rows.length
+    ? rows.map((row) => {
+      const label = ANNOUNCEMENT_LABEL[row.action] || row.action;
+      const tone = row.action === 'announcement.publish' ? 'text-accent' : 'text-soft';
+      return `<li class="grid grid-cols-1 gap-1 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+        <span class="min-w-0">
+          <span class="text-sm font-medium ${tone}">${escapeHtml(label)}</span>
+          ${row.summary ? `<span class="ms-2 truncate text-sm text-muted">${escapeHtml(row.summary)}</span>` : ''}
+        </span>
+        <span class="text-xs text-muted sm:justify-self-end">${stamp(row.at)}</span>
+      </li>`;
+    }).join('')
+    : '<li class="px-4 py-14 text-center text-sm text-muted">لا توجد تغييرات بعد.</li>';
+
+  const pager = pages > 1
+    ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
+        ${page > 1
+    ? `<a href="${escapeHtml(base)}/changes?page=${page - 1}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأحدث ‹</a>`
+    : '<span></span>'}
+        <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
+        ${page < pages
+    ? `<a href="${escapeHtml(base)}/changes?page=${page + 1}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأقدم ›</a>`
+    : '<span></span>'}
+      </nav>`
+    : '';
+
+  return shell({
+    title: 'السجل',
+    nonce,
+    base,
+    preview,
+    active: 'changes',
+    body: `
+<h1 class="sr-only">سجل التغييرات</h1>
+<p class="mb-4 text-sm leading-6 text-muted">كل إجراء إداري، بالترتيب. السجل يُضاف إليه فقط، ولا يُعدَّل ولا يُحذف منه.</p>
+<ul class="overflow-hidden rounded-2xl border border-line bg-surface">${rowsHtml}</ul>
+${pager}`,
+  });
+};
+
+module.exports = {
+  loginPage, dashboardPage, accountsPage, announcementsPage, changesPage, escapeHtml, ADMIN_CSS,
+};
