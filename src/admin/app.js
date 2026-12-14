@@ -1,0 +1,257 @@
+/**
+ * The admin door, mounted at a path only the server knows.
+ *
+ * Nothing here is registered on the public API surface. The whole app is only
+ * mounted when ADMIN_PATH and ADMIN_SECRET are both set, so with no environment
+ * configured there is no admin surface at all, not even a 404 that admits one
+ * exists. Every route answers 404 to anything it does not recognise, including a
+ * request from another origin, so probing the path teaches nothing.
+ *
+ * There is no route that creates an admin identity. The only way one appears is
+ * scripts/seed-admin.mjs, run by the owner with database access.
+ */
+const crypto = require('crypto');
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+
+const AdminIdentity = require('../models/AdminIdentity.model');
+const { checkPassphrase, checkCode } = require('./auth');
+const {
+  startSession,
+  readSession,
+  revokeSession,
+  revokeAllSessions,
+  cookieFor,
+  clearCookie,
+  readCookie,
+} = require('./session');
+const { loginPage, dashboardPage } = require('./pages');
+const { overview } = require('./data/overview');
+
+const GENERIC = 'مش قادر أدخّلك بالبيانات دي.';
+const EXPIRED = 'الوقت خلص. ابدأ من الأول.';
+const lockedMessage = (minutes) => `مقفول مؤقتًا. جرّب تاني بعد ${minutes} دقيقة.`;
+
+const buildAdminApp = () => {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Every response: nothing cached, nothing framed, no referrer, and exactly one
+  // inline script allowed by a nonce that changes on every request.
+  app.use((req, res, next) => {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    res.locals.nonce = nonce;
+    res.setHeader('Content-Security-Policy', [
+      "default-src 'none'",
+      `script-src 'nonce-${nonce}'`,
+      "style-src 'unsafe-inline'",
+      "connect-src 'self'",
+      "img-src 'self' data:",
+      "form-action 'none'",
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+    ].join('; '));
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
+
+  // Same origin only. A request that carries another site's Origin gets the same
+  // 404 as a wrong path, so the door does not confirm that it is a door.
+  app.use((req, res, next) => {
+    const origin = req.get('origin');
+    if (!origin) return next();
+
+    let host = '';
+    try {
+      host = new URL(origin).host;
+    } catch (error) {
+      host = '';
+    }
+
+    if (host !== req.get('host')) return res.status(404).end();
+    return next();
+  });
+
+  // A ceiling for the whole surface, and a much tighter one for the two steps
+  // that check a secret. The lockout in the database is the real limit; this is
+  // what stops someone hammering the endpoints before the lockout even applies.
+  app.use(rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, message: 'هدّي شوية وجرّب تاني.' },
+  }));
+
+  const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, message: 'محاولات كتير. جرّب بعد شوية.' },
+  });
+
+  app.use(express.json({ limit: '4kb' }));
+
+  const base = (req) => req.baseUrl || '';
+  const cookiePath = (req) => (req.baseUrl && req.baseUrl.length ? req.baseUrl : '/');
+  const secureCookie = () => process.env.NODE_ENV === 'production';
+
+  const currentSession = async (req) => {
+    const session = await readSession(readCookie(req.get('cookie')));
+    if (!session) return null;
+    const identity = await AdminIdentity.findById(session.identity);
+    if (!identity) return null;
+    return { session, identity };
+  };
+
+  app.get('/', async (req, res, next) => {
+    try {
+      const current = await currentSession(req);
+
+      if (!current) {
+        res.type('html').send(loginPage({ base: base(req), nonce: res.locals.nonce }));
+        return;
+      }
+
+      // Health is a convenience, never a way in: if it cannot be read, the door
+      // still opens and the page says it is not ready.
+      let data = null;
+      let dataError = false;
+      try {
+        data = await overview();
+      } catch (error) {
+        dataError = true;
+        console.error('[ADMIN] overview failed:', error.message);
+      }
+
+      res.type('html').send(dashboardPage({
+        base: base(req),
+        nonce: res.locals.nonce,
+        username: current.identity.username,
+        sessionEndsAt: current.session.expiresAt,
+        lastLoginAt: current.identity.lastLoginAt,
+        recoveryCodesLeft: (current.identity.recoveryCodes || []).filter((entry) => !entry.usedAt).length,
+        data,
+        dataError,
+      }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/session', async (req, res, next) => {
+    try {
+      const current = await currentSession(req);
+      if (!current) return res.status(401).json({ ok: false, signedIn: false });
+
+      return res.json({
+        ok: true,
+        signedIn: true,
+        username: current.identity.username,
+        sessionEndsAt: current.session.expiresAt,
+        idleEndsAt: current.session.idleExpiresAt,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The same health the page shows, as JSON, for checking it without reading
+  // the page. It carries nothing about the people using the app.
+  app.get('/api/health', async (req, res, next) => {
+    try {
+      const current = await currentSession(req);
+      if (!current) return res.status(401).json({ ok: false, signedIn: false });
+
+      const fresh = req.query && req.query.fresh === '1';
+      const data = await overview({ fresh });
+      return res.json({ ok: true, ...data });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.post('/api/login', loginLimiter, async (req, res, next) => {
+    try {
+      const out = await checkPassphrase({
+        username: req.body && req.body.username,
+        password: req.body && req.body.password,
+      });
+
+      if (out.ok) return res.json({ ok: true, ticket: out.ticket });
+      if (out.reason === 'locked') return res.status(429).json({ ok: false, message: lockedMessage(out.minutes) });
+      return res.status(401).json({ ok: false, message: GENERIC });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/verify', loginLimiter, async (req, res, next) => {
+    try {
+      const out = await checkCode({
+        ticket: req.body && req.body.ticket,
+        code: req.body && req.body.code,
+      });
+
+      if (!out.ok) {
+        if (out.reason === 'locked') return res.status(429).json({ ok: false, message: lockedMessage(out.minutes) });
+        if (out.reason === 'expired') return res.status(401).json({ ok: false, message: EXPIRED });
+        return res.status(401).json({ ok: false, message: GENERIC });
+      }
+
+      const { token } = await startSession(out.identity._id);
+      res.setHeader('Set-Cookie', cookieFor(token, { path: cookiePath(req), secure: secureCookie() }));
+
+      const payload = { ok: true, via: out.via };
+      if (out.via === 'recovery') payload.recoveryCodesLeft = out.recoveryCodesLeft;
+      return res.json(payload);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/logout', async (req, res, next) => {
+    try {
+      await revokeSession(readCookie(req.get('cookie')));
+      res.setHeader('Set-Cookie', clearCookie({ path: cookiePath(req), secure: secureCookie() }));
+      return res.json({ ok: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/logout-all', async (req, res, next) => {
+    try {
+      const current = await currentSession(req);
+      if (!current) return res.status(401).json({ ok: false });
+
+      const revoked = await revokeAllSessions(current.identity._id);
+      res.setHeader('Set-Cookie', clearCookie({ path: cookiePath(req), secure: secureCookie() }));
+      return res.json({ ok: true, revoked });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Anything else is nothing.
+  app.use((req, res) => res.status(404).end());
+
+  // Errors are logged on the server and answered without detail.
+  app.use((error, req, res, _next) => {
+    console.error('[ADMIN]', req.method, req.originalUrl, '→', error.message);
+    if (res.headersSent) return;
+    res.status(500).json({ ok: false, message: 'حصل خطأ. جرّب تاني.' });
+  });
+
+  return app;
+};
+
+module.exports = { buildAdminApp };

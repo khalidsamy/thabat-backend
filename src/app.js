@@ -55,6 +55,23 @@ const runProgressMigration = async () => {
 
 app.set('trust proxy', 1);
 
+// The admin door, when it has been configured. Both values have to be present for
+// anything to be mounted: with no ADMIN_PATH or no ADMIN_SECRET there is no admin
+// surface at all, so there is nothing to find and no path that answers differently
+// from any other.
+//
+// It is mounted first, ahead of the public CORS policy, the helmet defaults, the
+// body parsers and the shared rate limiter, because none of those are its rules.
+// The public CORS allow-list must not decide what the door answers, and the door
+// sets its own headers, parses its own small bodies and counts its own requests.
+const { adminMountPath } = require('./admin/mount');
+const adminPath = adminMountPath(process.env);
+if (adminPath) {
+  const { buildAdminApp } = require('./admin/app');
+  app.use(adminPath, buildAdminApp());
+}
+
+
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
@@ -69,6 +86,7 @@ app.use(cors({
 }));
 
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.get('/api/health', (_req, res) => {
