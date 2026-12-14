@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "test": "node --test test/*.test.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "admin:css": "tailwindcss -i src/admin/ui.src.css -o src/admin/admin.css --minify"
   },
   "keywords": [],
   "author": "",
@@ -28,7 +29,10 @@
     "multer": "^2.5.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "@tailwindcss/cli": "^4.3.5",
+    "mongodb-memory-server": "^12.0.0",
+    "nodemon": "^3.1.14",
+    "tailwindcss": "^4.3.5"
   },
   "engines": {
     "node": ">=20 <23"

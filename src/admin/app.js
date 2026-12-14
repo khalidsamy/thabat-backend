@@ -25,12 +25,13 @@ const {
   clearCookie,
   readCookie,
 } = require('./session');
-const { loginPage, dashboardPage } = require('./pages');
+const { loginPage, dashboardPage, accountsPage } = require('./pages');
 const { overview } = require('./data/overview');
+const { listAccounts } = require('./data/accounts');
 
-const GENERIC = 'مش قادر أدخّلك بالبيانات دي.';
-const EXPIRED = 'الوقت خلص. ابدأ من الأول.';
-const lockedMessage = (minutes) => `مقفول مؤقتًا. جرّب تاني بعد ${minutes} دقيقة.`;
+const GENERIC = 'تعذّر الدخول بهذه البيانات.';
+const EXPIRED = 'انتهت المدة. ابدأ من جديد.';
+const lockedMessage = (minutes) => `الباب مقفول مؤقتًا. أعد المحاولة بعد ${minutes} دقيقة.`;
 
 const buildAdminApp = () => {
   const app = express();
@@ -87,7 +88,7 @@ const buildAdminApp = () => {
     max: 60,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { ok: false, message: 'هدّي شوية وجرّب تاني.' },
+    message: { ok: false, message: 'محاولات كثيرة في وقت قصير. أعد المحاولة بعد قليل.' },
   }));
 
   const loginLimiter = rateLimit({
@@ -95,7 +96,7 @@ const buildAdminApp = () => {
     max: 10,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { ok: false, message: 'محاولات كتير. جرّب بعد شوية.' },
+    message: { ok: false, message: 'محاولات كثيرة. أعد المحاولة بعد قليل.' },
   });
 
   app.use(express.json({ limit: '4kb' }));
@@ -132,6 +133,16 @@ const buildAdminApp = () => {
         console.error('[ADMIN] overview failed:', error.message);
       }
 
+      // The newest signups are read through the same three-field projection the
+      // accounts page uses, so nothing else about a person reaches this page.
+      let recent = { rows: [], total: 0 };
+      try {
+        const listed = await listAccounts({ page: 1, perPage: 5 });
+        recent = { rows: listed.rows, total: listed.total };
+      } catch (error) {
+        recent = { rows: [], total: 0 };
+      }
+
       res.type('html').send(dashboardPage({
         base: base(req),
         nonce: res.locals.nonce,
@@ -141,6 +152,32 @@ const buildAdminApp = () => {
         recoveryCodesLeft: (current.identity.recoveryCodes || []).filter((entry) => !entry.usedAt).length,
         data,
         dataError,
+        recent,
+      }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The approved read: name, email and registration date, searchable, read-only.
+  // There is no route here that changes an account, and none that reads anything
+  // else about a person.
+  app.get('/accounts', async (req, res, next) => {
+    try {
+      const current = await currentSession(req);
+      if (!current) {
+        res.type('html').send(loginPage({ base: base(req), nonce: res.locals.nonce }));
+        return;
+      }
+
+      const q = String((req.query && req.query.q) || '').slice(0, 80);
+      const page = Number((req.query && req.query.page) || 1) || 1;
+      const listed = await listAccounts({ q, page });
+
+      res.type('html').send(accountsPage({
+        base: base(req),
+        nonce: res.locals.nonce,
+        ...listed,
       }));
     } catch (error) {
       next(error);

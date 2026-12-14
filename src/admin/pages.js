@@ -1,11 +1,16 @@
 /**
- * The two screens the door has. Plain HTML with no build step, no fonts or
- * scripts from anywhere else, and nothing on them that names the product: a
- * person who somehow found the path sees a login and learns nothing else.
+ * The screens the door has.
  *
- * Every page carries a per-request nonce so the strict content policy can allow
- * exactly one inline script and nothing else.
+ * Plain HTML rendered on the server, one stylesheet compiled from Tailwind and
+ * inlined here, and one inline script per page allowed by a per-request nonce.
+ * Nothing loads from another origin: the page carries its own type, its own
+ * colour and its own behaviour.
+ *
+ * The look is the product's, not a generic admin panel: the same ink ground, the
+ * same hairline rules and the same single green ink the app uses.
  */
+const fs = require('fs');
+const path = require('path');
 
 const escapeHtml = (value) =>
   String(value == null ? '' : value)
@@ -14,51 +19,58 @@ const escapeHtml = (value) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-const STYLE = `
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; min-height: 100vh; display: grid; place-items: center;
-    background: #14100f; color: #f2ece9;
-    font-family: system-ui, -apple-system, "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Tahoma, sans-serif;
-    padding: 24px;
-  }
-  .card { width: 100%; max-width: 380px; background: #1d1817; border: 1px solid #2e2726; border-radius: 18px; padding: 26px; }
-  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 700; }
-  .hint { margin: 0 0 20px; color: #a79d99; font-size: 13px; }
-  label { display: block; margin-bottom: 14px; font-size: 13px; color: #c9c0bc; }
-  input {
-    display: block; width: 100%; margin-top: 7px; padding: 13px 14px;
-    background: #14100f; border: 1px solid #332c2b; border-radius: 11px;
-    color: #f2ece9; font: inherit; font-size: 16px;
-  }
-  input:focus { outline: none; border-color: #73a89a; }
-  button {
-    width: 100%; padding: 14px; margin-top: 6px; border: 0; border-radius: 11px;
-    background: #73a89a; color: #14100f; font: inherit; font-weight: 700; font-size: 15px; cursor: pointer;
-  }
-  button:disabled { opacity: .6; cursor: default; }
-  button.quiet { background: transparent; border: 1px solid #332c2b; color: #c9c0bc; margin-top: 12px; font-weight: 500; }
-  .msg { min-height: 20px; margin: 14px 0 0; font-size: 13px; color: #e5828c; }
-  .ok { color: #73a89a; }
-  .row { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid #2a2423; font-size: 14px; }
-  .row span:first-child { color: #a79d99; }
-  .foot { margin: 18px 0 0; color: #6f6663; font-size: 12px; line-height: 1.6; }
+/* Compiled once at load: `npm run admin:css` writes this file. */
+const STYLE = fs.readFileSync(path.join(__dirname, 'admin.css'), 'utf8')
+  // The compiler keeps a licence banner that names its own website; the door
+  // references no other origin, so the banner is dropped here.
+  .replace(/\/\*![\s\S]*?\*\//g, '')
+  .trim();
 
-  /* The dashboard reads on a phone and on a wide screen. */
-  body.wide { place-items: start center; padding: 20px 16px 40px; }
-  body.wide .card { max-width: 960px; padding: 22px; }
-  .panel { border-top: 1px solid #2a2423; padding: 18px 0 6px; }
-  .panel.first { border-top: 0; padding-top: 4px; }
-  h2 { font-size: 13px; margin: 0 0 12px; font-weight: 600; color: #a79d99; }
-  .pill { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 11.5px; border: 1px solid #332c2b; color: #a79d99; }
-  .pill.good { color: #73a89a; border-color: #2f4a43; }
-  .pill.bad { color: #e5828c; border-color: #4a2f33; }
-  .note { margin: 10px 0 0; font-size: 12.5px; color: #a79d99; line-height: 1.7; }
-  bdi { unicode-bidi: isolate; }
-`;
+const ar = (value) => Number(value).toLocaleString('ar-EG');
 
-const shell = ({ title, nonce, body, wide }) => `<!doctype html>
+const oneDecimal = (value) =>
+  Number(value).toLocaleString('ar-EG', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+const megabytes = (bytes) => oneDecimal(Number(bytes) / (1024 * 1024));
+
+const sizeLabel = (bytes) => (Number(bytes) >= 1024 * 1024
+  ? `${megabytes(bytes)} ميجابايت`
+  : `${ar(Math.round(Number(bytes) / 1024))} كيلوبايت`);
+
+const duration = (seconds) => {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days) return `${ar(days)} يوم و${ar(hours)} ساعة`;
+  if (hours) return `${ar(hours)} ساعة و${ar(minutes)} دقيقة`;
+  if (minutes) return `${ar(minutes)} دقيقة`;
+  return `${ar(total)} ثانية`;
+};
+
+/**
+ * A date and a time as two isolated runs. In a right-to-left page the bidi
+ * algorithm reorders a mixed string, so the time ends up in front of the date;
+ * two <bdi> runs keep each part intact and in reading order.
+ */
+const stamp = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  const day = date.toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const time = date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false });
+  return `<bdi>${escapeHtml(day)}</bdi> · <bdi>${escapeHtml(time)}</bdi>`;
+};
+
+const day = (value) => {
+  if (!value) return '—';
+  return `<bdi>${escapeHtml(new Date(value).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }))}</bdi>`;
+};
+
+const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="rounded-full px-3.5 py-1.5 text-sm transition-colors ${active
+  ? 'bg-raised font-semibold text-text'
+  : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}</a>`;
+
+const shell = ({ title, nonce, body, base, active }) => `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
@@ -67,38 +79,59 @@ const shell = ({ title, nonce, body, wide }) => `<!doctype html>
 <title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
 </head>
-<body${wide ? ' class="wide"' : ''}>
-<main class="card">
+<body>
+<div class="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 pb-12 pt-6 sm:px-6 sm:pt-8">
+  ${base ? `<header class="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3">
+    <div class="flex items-baseline gap-2.5">
+      <span class="text-lg font-bold tracking-tight">ثبات</span>
+      <span class="text-sm text-muted">لوحة الإدارة</span>
+    </div>
+    <nav aria-label="الأقسام" class="ms-auto flex items-center gap-1 rounded-full border border-line bg-surface p-1">
+      ${navLink(`${base}/`, 'نظرة عامة', active === 'overview')}
+      ${navLink(`${base}/accounts`, 'الحسابات', active === 'accounts')}
+    </nav>
+  </header>` : ''}
+  <main class="flex-1">
 ${body}
-</main>
+  </main>
+  ${base ? `<footer class="mt-10 border-t border-line pt-4 text-xs leading-6 text-muted">
+    جلسة واحدة في كل مرة. الباب لا يعرض شيئًا عن تقدّم أحد.
+  </footer>` : ''}
+</div>
 </body>
 </html>`;
 
 const loginPage = ({ base, nonce }) => shell({
   title: 'دخول',
   nonce,
+  base: '',
   body: `
-<h1>دخول</h1>
-<p class="hint" id="step">الخطوة ١ من ٢: العبارة السرية</p>
+<div class="mx-auto mt-10 w-full max-w-sm rounded-2xl border border-line bg-surface p-6 shadow-[0_12px_32px_rgba(2,6,23,0.4)]">
+  <h1 class="text-xl font-bold">دخول</h1>
+  <p class="mt-1 mb-6 text-sm text-muted" id="step">الخطوة الأولى من اثنتين: العبارة السرية</p>
 
-<form id="s1" autocomplete="on">
-  <label>اسم المستخدم
-    <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-  </label>
-  <label>العبارة السرية
-    <input name="password" type="password" autocomplete="current-password" required>
-  </label>
-  <button type="submit">التالي</button>
-</form>
+  <form id="s1" autocomplete="on" class="flex flex-col gap-4">
+    <label class="flex flex-col gap-1.5 text-sm text-soft">اسم المستخدم
+      <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required
+        class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text placeholder:text-muted focus:border-line-strong">
+    </label>
+    <label class="flex flex-col gap-1.5 text-sm text-soft">العبارة السرية
+      <input name="password" type="password" autocomplete="current-password" required
+        class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text focus:border-line-strong">
+    </label>
+    <button type="submit" class="mt-1 h-12 rounded-xl bg-accentink text-sm font-bold text-text transition-colors hover:brightness-110 disabled:opacity-60">التالي</button>
+  </form>
 
-<form id="s2" hidden>
-  <label>كود التطبيق أو كود استرجاع
-    <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required>
-  </label>
-  <button type="submit">دخول</button>
-</form>
+  <form id="s2" hidden class="flex flex-col gap-4">
+    <label class="flex flex-col gap-1.5 text-sm text-soft">كود التطبيق أو كود استرجاع
+      <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required
+        class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-center text-lg tracking-[0.2em] text-text focus:border-line-strong">
+    </label>
+    <button type="submit" class="mt-1 h-12 rounded-xl bg-accentink text-sm font-bold text-text transition-colors hover:brightness-110 disabled:opacity-60">دخول</button>
+  </form>
 
-<p class="msg" id="msg" role="status"></p>
+  <p class="mt-4 min-h-5 text-sm text-rose" id="msg" role="status"></p>
+</div>
 
 <script nonce="${nonce}">
 (function () {
@@ -111,7 +144,7 @@ const loginPage = ({ base, nonce }) => shell({
 
   function say(text, good) {
     msg.textContent = text || '';
-    msg.className = good ? 'msg ok' : 'msg';
+    msg.className = good ? 'mt-4 min-h-5 text-sm text-accent' : 'mt-4 min-h-5 text-sm text-rose';
   }
 
   async function post(path, body) {
@@ -140,13 +173,13 @@ const loginPage = ({ base, nonce }) => shell({
         ticket = out.data.ticket;
         s1.hidden = true;
         s2.hidden = false;
-        step.textContent = 'الخطوة ٢ من ٢: كود التطبيق';
+        step.textContent = 'الخطوة الثانية من اثنتين: كود التطبيق';
         s2.code.focus();
       } else {
-        say(out.data.message || 'مش قادر أدخّلك.', false);
+        say(out.data.message || 'تعذّر الدخول بهذه البيانات.', false);
       }
     } catch (error) {
-      say('مفيش اتصال. جرّب تاني.', false);
+      say('لا يوجد اتصال. أعد المحاولة.', false);
     } finally {
       button.disabled = false;
     }
@@ -162,10 +195,10 @@ const loginPage = ({ base, nonce }) => shell({
       if (out.data.ok) {
         window.location.reload();
       } else {
-        say(out.data.message || 'الكود مش صح.', false);
+        say(out.data.message || 'الرمز غير صحيح.', false);
       }
     } catch (error) {
-      say('مفيش اتصال. جرّب تاني.', false);
+      say('لا يوجد اتصال. أعد المحاولة.', false);
     } finally {
       button.disabled = false;
     }
@@ -175,43 +208,22 @@ const loginPage = ({ base, nonce }) => shell({
 });
 
 /* ------------------------------------------------------------------ */
-/* The dashboard. This preview carries service health and the owner's own */
-/* session, and nothing about the people using the app.                  */
+/* Overview: the service, the newest signups, and the owner's session.  */
 /* ------------------------------------------------------------------ */
 
-const ar = (value) => Number(value).toLocaleString('ar-EG');
+const card = 'rounded-2xl border border-line bg-surface';
 
-const oneDecimal = (value) =>
-  Number(value).toLocaleString('ar-EG', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const check = (ok, label) => `<li class="flex items-center justify-between gap-3 rounded-xl bg-raised px-3.5 py-2.5 text-sm">
+  <span class="text-soft">${escapeHtml(label)}</span>
+  <span class="inline-flex items-center gap-2 ${ok ? 'text-text' : 'text-rose'}">
+    <i class="h-1.5 w-1.5 rounded-full ${ok ? 'bg-accent' : 'bg-rose'}"></i>${ok ? 'تعمل' : 'لا تستجيب'}
+  </span>
+</li>`;
 
-const megabytes = (bytes) => oneDecimal(Number(bytes) / (1024 * 1024));
-
-const sizeLabel = (bytes) =>
-  (Number(bytes) >= 1024 * 1024 ? `${megabytes(bytes)} ميجا` : `${ar(Math.round(Number(bytes) / 1024))} كيلو`);
-
-const duration = (seconds) => {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  if (hours > 0) return `${ar(hours)} س ${ar(minutes)} د`;
-  if (minutes > 0) return `${ar(minutes)} د`;
-  return `${ar(total)} ث`;
-};
-
-const pill = (good, text) => `<span class="pill ${good ? 'good' : 'bad'}">${escapeHtml(text)}</span>`;
-
-/**
- * A date and a time as two isolated runs. In a right-to-left page the bidi
- * algorithm reorders a mixed date string, so the time ends up in front of the
- * date; two <bdi> runs keep each part intact and in reading order.
- */
-const stamp = (value) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  const day = date.toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  const time = date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false });
-  return `<bdi>${escapeHtml(day)}</bdi> · <bdi>${escapeHtml(time)}</bdi>`;
-};
+const line = (label, value) => `<div class="flex items-center justify-between gap-4 border-t border-line py-3 text-sm first:border-t-0">
+  <span class="text-muted">${escapeHtml(label)}</span>
+  <span class="text-text">${value}</span>
+</div>`;
 
 const dashboardPage = ({
   base,
@@ -222,54 +234,75 @@ const dashboardPage = ({
   recoveryCodesLeft,
   data,
   dataError,
+  recent = { rows: [], total: 0 },
 }) => {
   const health = data && data.health ? data.health : null;
+  const healthy = Boolean(health && health.dbOk);
 
-  const servicePanel = `
-    <section class="panel first">
-      <h2>الخدمة</h2>
-      <div class="row"><span>الواجهة</span><span>${health ? pill(true, 'شغّالة') : pill(false, 'مش متأكد')}</span></div>
-      <div class="row"><span>قاعدة البيانات</span><span>${health && health.dbOk ? pill(true, 'متوصّلة') : pill(false, 'مش متوصّلة')}</span></div>
-      ${health && health.dbLatencyMs !== null ? `<div class="row"><span>سرعة الرد</span><span>${escapeHtml(oneDecimal(health.dbLatencyMs))} مللي ثانية</span></div>` : ''}
-      ${health && health.storageBytes !== null ? `<div class="row"><span>المساحة المستخدمة</span><span>${escapeHtml(sizeLabel(health.storageBytes))}</span></div>` : ''}
-      ${health ? `<div class="row"><span>الذاكرة</span><span>${escapeHtml(ar(health.memoryMb))} ميجا</span></div>
-      <div class="row"><span>شغّالة من</span><span>${escapeHtml(duration(health.uptimeSeconds))}</span></div>
-      <div class="row"><span>إصدار Node</span><span>${escapeHtml(health.nodeVersion)}</span></div>` : ''}
-    </section>`;
-
-  const accountPanel = `
-    <section class="panel">
-      <h2>الحساب</h2>
-      <div class="row"><span>المستخدم</span><span>${escapeHtml(username)}</span></div>
-      <div class="row"><span>آخر دخول</span><span>${stamp(lastLoginAt)}</span></div>
-      <div class="row"><span>الجلسة تنتهي</span><span>${stamp(sessionEndsAt)}</span></div>
-      <div class="row"><span>أكواد الاسترجاع الباقية</span><span>${escapeHtml(ar(recoveryCodesLeft))}</span></div>
-      <form id="out" method="post">
-        <button type="submit">خروج</button>
-      </form>
-      <button class="quiet" id="all" type="button">خروج من كل الأجهزة</button>
-    </section>`;
+  const signupRows = recent.rows.length
+    ? recent.rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3 first:border-t-0 sm:grid-cols-[1.2fr_1.6fr_auto] sm:items-center sm:gap-4">
+        <span class="truncate font-medium">${escapeHtml(row.name)}</span>
+        <span dir="ltr" class="truncate text-sm text-muted text-right">${escapeHtml(row.email)}</span>
+        <span class="text-sm text-muted sm:justify-self-end">${day(row.createdAt)}</span>
+      </li>`).join('')
+    : '<li class="px-4 py-10 text-center text-sm text-muted">لا توجد تسجيلات بعد.</li>';
 
   return shell({
     title: 'نظرة عامة',
     nonce,
-    wide: true,
+    base,
+    active: 'overview',
     body: `
-<h1>نظرة عامة</h1>
-<p class="hint">حالة الخدمة وجلستك. مفيش هنا أي بيانات عن المستخدمين في النسخة دي.</p>
-${dataError ? '<p class="note">حالة الخدمة مش جاهزة دلوقتي. جرّب تحديث الصفحة بعد شوية.</p>' : ''}
-${servicePanel}
-${accountPanel}
+<h1 class="sr-only">نظرة عامة</h1>
+<div class="grid gap-4">
+  <section class="${card} p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-sm font-semibold text-muted">حالة الخدمة</h2>
+      <span class="inline-flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs text-soft">
+        <i class="h-1.5 w-1.5 rounded-full ${healthy ? 'bg-accent' : 'bg-rose'}"></i>${healthy ? 'الخدمة تعمل' : 'تحتاج انتباهك'}
+      </span>
+    </div>
+    <p class="mt-2 text-xl font-bold">${healthy ? 'كل شيء يعمل كما ينبغي' : 'هناك ما يحتاج انتباهك الآن'}</p>
+    ${dataError ? '<p class="mt-2 text-sm text-rose">تعذّر قراءة حالة الخدمة الآن. حدّث الصفحة بعد قليل.</p>' : ''}
+    <ul class="mt-4 grid gap-2.5 sm:grid-cols-2">
+      ${check(true, 'الواجهة البرمجية')}
+      ${check(healthy, 'قاعدة البيانات')}
+    </ul>
+    ${health ? `<dl class="mt-4 grid gap-x-8 sm:grid-cols-2">
+      ${line('سرعة الاستجابة', `${escapeHtml(oneDecimal(health.dbLatencyMs || 0))} مللي ثانية`)}
+      ${line('المساحة المستخدمة', health.storageBytes === null ? '—' : escapeHtml(sizeLabel(health.storageBytes)))}
+      ${line('الذاكرة', `${escapeHtml(ar(health.memoryMb))} ميجابايت`)}
+      ${line('مدة التشغيل', escapeHtml(duration(health.uptimeSeconds)))}
+      ${line('إصدار Node', escapeHtml(health.nodeVersion))}
+      ${line('آخر فحص', data && data.checkedAt ? stamp(data.checkedAt) : '—')}
+    </dl>` : ''}
+  </section>
 
-<p class="msg" id="msg" role="status"></p>
+  <section class="${card} overflow-hidden">
+    <div class="flex items-center justify-between gap-4 px-4 pb-1 pt-5">
+      <h2 class="text-sm font-semibold text-muted">أحدث التسجيلات</h2>
+      <a href="${escapeHtml(base)}/accounts" class="text-sm text-accent hover:underline">كل الحسابات ‹</a>
+    </div>
+    <p class="px-4 pb-3 text-sm text-muted">${escapeHtml(ar(recent.total))} حساب في المجموع</p>
+    <ul>${signupRows}</ul>
+  </section>
 
-<button class="quiet" id="refresh" type="button">تحديث</button>
-
-<p class="foot">
-  الصفحة دي بتعرض حالة الخدمة والجلسة بس. أرقام المستخدمين مش موجودة في النسخة دي،
-  ولا بتتقرأ من قاعدة البيانات أصلاً.
-  ${data && data.checkedAt ? `آخر فحص: ${stamp(data.checkedAt)}.` : ''}
-</p>
+  <section class="${card} p-5">
+    <h2 class="text-sm font-semibold text-muted">جلستك</h2>
+    <dl class="mt-2">
+      ${line('المستخدم', escapeHtml(username))}
+      ${line('آخر دخول', stamp(lastLoginAt))}
+      ${line('تنتهي الجلسة', stamp(sessionEndsAt))}
+      ${line('أكواد الاسترجاع المتبقية', escapeHtml(ar(recoveryCodesLeft)))}
+    </dl>
+    <div class="mt-4 flex flex-wrap gap-2.5">
+      <form id="out" method="post" class="contents"><button type="submit" class="h-11 rounded-xl border border-line px-4 text-sm text-soft transition-colors hover:bg-raised hover:text-text">خروج</button></form>
+      <button id="all" type="button" class="h-11 rounded-xl border border-line px-4 text-sm text-soft transition-colors hover:bg-raised hover:text-text">خروج من كل الأجهزة</button>
+      <button id="refresh" type="button" class="h-11 rounded-xl bg-accentink px-4 text-sm font-semibold text-text transition-colors hover:brightness-110">تحديث</button>
+    </div>
+    <p class="mt-3 min-h-5 text-sm text-accent" id="msg" role="status"></p>
+  </section>
+</div>
 
 <script nonce="${nonce}">
 (function () {
@@ -289,8 +322,8 @@ ${accountPanel}
 
   document.getElementById('all').addEventListener('click', async function () {
     var ok = await post('/api/logout-all');
-    msg.textContent = ok ? 'تم الخروج من كل الأجهزة.' : 'مش قادر. جرّب تاني.';
-    msg.className = ok ? 'msg ok' : 'msg';
+    msg.textContent = ok ? 'تم الخروج من كل الأجهزة.' : 'تعذّر تنفيذ الطلب. أعد المحاولة.';
+    msg.className = ok ? 'mt-3 min-h-5 text-sm text-accent' : 'mt-3 min-h-5 text-sm text-rose';
     if (ok) setTimeout(function () { window.location.reload(); }, 1200);
   });
 
@@ -302,4 +335,53 @@ ${accountPanel}
   });
 };
 
-module.exports = { loginPage, dashboardPage, escapeHtml };
+/* ------------------------------------------------------------------ */
+/* Accounts: a read-only list of name, email and registration date.     */
+/* ------------------------------------------------------------------ */
+
+const accountsPage = ({ base, nonce, rows, total, page, pages, q }) => {
+  const rowsHtml = rows.length
+    ? rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1.1fr_1.7fr_auto] sm:items-center sm:gap-4">
+        <span class="truncate font-medium">${escapeHtml(row.name)}</span>
+        <span dir="ltr" class="truncate text-sm text-muted text-right">${escapeHtml(row.email)}</span>
+        <span class="text-sm text-muted sm:justify-self-end">${day(row.createdAt)}</span>
+      </li>`).join('')
+    : `<li class="px-4 py-14 text-center text-sm text-muted">${q ? 'لا توجد حسابات مطابقة لهذا البحث.' : 'لا توجد حسابات بعد.'}</li>`;
+
+  const pager = pages > 1
+    ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
+        ${page > 1
+    ? `<a href="${escapeHtml(base)}/accounts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(page - 1) }).toString()}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأحدث ‹</a>`
+    : '<span></span>'}
+        <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
+        ${page < pages
+    ? `<a href="${escapeHtml(base)}/accounts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(page + 1) }).toString()}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأقدم ›</a>`
+    : '<span></span>'}
+      </nav>`
+    : '';
+
+  return shell({
+    title: 'الحسابات',
+    nonce,
+    base,
+    active: 'accounts',
+    body: `
+<h1 class="sr-only">الحسابات</h1>
+<form method="get" action="${escapeHtml(base)}/accounts" class="mb-4 flex flex-col gap-2.5 sm:flex-row">
+  <label for="q" class="sr-only">بحث بالاسم أو البريد الإلكتروني</label>
+  <input id="q" name="q" value="${escapeHtml(q)}" type="search" placeholder="ابحث بالاسم أو البريد الإلكتروني"
+    class="h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-text placeholder:text-muted focus:border-line-strong sm:h-11">
+  <button type="submit" class="h-12 rounded-xl bg-accentink px-6 text-sm font-semibold text-text transition-colors hover:brightness-110 sm:h-11">بحث</button>
+</form>
+
+<div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
+  <p>${escapeHtml(ar(total))} حساب${q ? ` يطابق «${escapeHtml(q)}»` : ''}</p>
+  <p>الأحدث أولًا</p>
+</div>
+
+<ul class="overflow-hidden rounded-2xl border border-line bg-surface">${rowsHtml}</ul>
+${pager}`,
+  });
+};
+
+module.exports = { loginPage, dashboardPage, accountsPage, escapeHtml };
