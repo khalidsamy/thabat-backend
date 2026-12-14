@@ -440,6 +440,22 @@ const bannerPreview = (announcement) => `<div class="rounded-2xl border border-a
   </div>
 </div>`;
 
+/*
+ * The announcement itself, as content rather than as a notification.
+ *
+ * The banner rendering above carries a dismiss glyph, which is right on the
+ * preview panel where the point is how it will look in the app. On the screen
+ * where the owner is about to publish, a dismissible-looking card reads as a
+ * toast that happens to be on the page, so this block says plainly what it is:
+ * the announcement, its exact text, and when that text was last edited.
+ */
+const announcementBlock = (announcement, label) => `<div class="rounded-2xl border border-line bg-ink p-4">
+  <p class="text-xs text-muted">${escapeHtml(label)}</p>
+  <p class="mt-2 text-base font-semibold leading-7">${escapeHtml(announcement.title)}</p>
+  <p class="mt-1.5 text-sm leading-7 text-soft">${escapeHtml(announcement.body)}</p>
+  <p class="mt-3 text-xs text-muted">آخر تعديل في هذا النص: ${stamp(announcement.updatedAt)}</p>
+</div>`;
+
 const stateChip = (state) => {
   const map = {
     draft: ['مسودة', 'border-line text-muted'],
@@ -570,8 +586,11 @@ const confirmPage = ({
   <p class="mt-1 text-sm leading-6 text-muted">التطبيق العام لا يقرأ الإعلانات بعد، فلن يراه أحد هناك حتى يُربط.</p>
   ${preview ? '<p class="mt-3 rounded-xl border border-accent/40 bg-raised px-3.5 py-2.5 text-xs leading-6 text-soft">نسخة معاينة محلية: البيانات وهمية، ولا يظهر هذا الإعلان لأي شخص.</p>' : ''}
 
-  <div class="mt-4">${bannerPreview(announcement)}</div>
-  ${replaces ? `<p class="mt-3 text-sm text-muted">سيُستبدل بالإعلان الحالي «${escapeHtml(replaces)}».</p>` : ''}
+  <div class="mt-4">${announcementBlock(
+    announcement,
+    publishing ? 'الإعلان الذي سيُنشر' : 'الإعلان المنشور الآن',
+  )}</div>
+  ${publishing && replaces ? `<p class="mt-3 text-sm text-muted">سيُستبدل بالإعلان الحالي «${escapeHtml(replaces)}».</p>` : ''}
 
   <div class="mt-5 flex flex-wrap items-center gap-2.5">
     <form method="post" action="${escapeHtml(base)}/announcements/${publishing ? 'publish' : 'remove'}">
