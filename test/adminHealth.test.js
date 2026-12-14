@@ -100,14 +100,15 @@ test('the page shows the service, the newest signups and the session, and nothin
     recoveryCodesLeft: 8,
     data: { checkedAt: new Date('2026-12-13T11:00:00Z').toISOString(), health: { apiOk: true, dbOk: true, dbLatencyMs: 1.2, storageBytes: 45056, uptimeSeconds: 120, memoryMb: 130, nodeVersion: 'v22.14.0' } },
     dataError: false,
-    recent: { rows: [{ name: 'حساب تجريبي', email: 'user01@example.test', createdAt: new Date('2026-12-12T09:00:00Z') }], total: 41 },
+    recent: { rows: [{ name: 'حساب تجريبي', email: 'user01@example.test', createdAt: new Date('2026-12-12T09:00:00Z') }] },
   });
 
   assert.match(html, /الخدمة/);
   assert.match(html, /جلستك/);
   assert.match(html, /أحدث التسجيلات/);
   assert.match(html, /user01@example\.test/, 'the approved three fields reach the page');
-  assert.match(html, /٤١ حساب في المجموع/);
+  assert.equal(html.includes('في المجموع'), false, 'the overview carries no count of accounts');
+  assert.equal(html.includes('٤١'), false, 'a total never reaches the overview');
 
   for (const forbidden of ['التوزيع', 'الحفظ', 'المراجعة', 'السلسلة', 'آخر ظهور', 'stats']) {
     assert.equal(html.includes(forbidden), false, `${forbidden} must not appear on the dashboard`);

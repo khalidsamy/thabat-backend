@@ -19,12 +19,16 @@ const escapeHtml = (value) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-/* Compiled once at load: `npm run admin:css` writes this file. */
-const STYLE = fs.readFileSync(path.join(__dirname, 'admin.css'), 'utf8')
-  // The compiler keeps a licence banner that names its own website; the door
-  // references no other origin, so the banner is dropped here.
-  .replace(/\/\*![\s\S]*?\*\//g, '')
-  .trim();
+/*
+ * Compiled once at load: `npm run admin:css` writes this file.
+ *
+ * The file is served as its own same-origin response, licence banner intact.
+ * Tailwind is MIT and that banner is the notice its licence expects to travel
+ * with the output; it names tailwindcss.com, so the stylesheet cannot be
+ * inlined into a page that must reference no other origin. The pages carry a
+ * link to it instead, and the link is same-origin like everything else here.
+ */
+const ADMIN_CSS = fs.readFileSync(path.join(__dirname, 'admin.css'), 'utf8').trim();
 
 const ar = (value) => Number(value).toLocaleString('ar-EG');
 
@@ -70,17 +74,23 @@ const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="r
   ? 'bg-raised font-semibold text-text'
   : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}</a>`;
 
-const shell = ({ title, nonce, body, base, active }) => `<!doctype html>
+const shell = ({ title, nonce, body, base, active, preview, assetBase }) => {
+  const href = assetBase == null ? base : assetBase;
+  return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}</style>
+<link rel="stylesheet" href="${escapeHtml(href)}/assets/admin.css">
 </head>
 <body>
 <div class="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 pb-12 pt-6 sm:px-6 sm:pt-8">
+  ${preview ? `<p class="mb-5 flex flex-wrap items-center gap-2.5 rounded-2xl border border-accent/40 bg-raised px-4 py-3 text-sm">
+    <span class="rounded-full bg-accentink px-2.5 py-0.5 text-xs font-bold text-text">معاينة</span>
+    <span class="text-soft">بيانات وهمية للتجربة فقط. لا حساب حقيقي على هذه الشاشة.</span>
+  </p>` : ''}
   ${base ? `<header class="mb-7 flex flex-wrap items-center gap-x-4 gap-y-3">
     <div class="flex items-baseline gap-2.5">
       <span class="text-lg font-bold tracking-tight">ثبات</span>
@@ -100,11 +110,13 @@ ${body}
 </div>
 </body>
 </html>`;
+};
 
 const loginPage = ({ base, nonce }) => shell({
   title: 'دخول',
   nonce,
   base: '',
+  assetBase: base,
   body: `
 <div class="mx-auto mt-10 w-full max-w-sm rounded-2xl border border-line bg-surface p-6 shadow-[0_12px_32px_rgba(2,6,23,0.4)]">
   <h1 class="text-xl font-bold">دخول</h1>
@@ -234,7 +246,8 @@ const dashboardPage = ({
   recoveryCodesLeft,
   data,
   dataError,
-  recent = { rows: [], total: 0 },
+  preview = false,
+  recent = { rows: [] },
 }) => {
   const health = data && data.health ? data.health : null;
   const healthy = Boolean(health && health.dbOk);
@@ -251,6 +264,7 @@ const dashboardPage = ({
     title: 'نظرة عامة',
     nonce,
     base,
+    preview,
     active: 'overview',
     body: `
 <h1 class="sr-only">نظرة عامة</h1>
@@ -258,6 +272,7 @@ const dashboardPage = ({
   <section class="${card} p-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <h2 class="text-sm font-semibold text-muted">حالة الخدمة</h2>
+      ${preview ? '<span class="shrink-0 whitespace-nowrap rounded-full border border-accent/40 px-3 py-1 text-xs text-soft">أرقام تجريبية</span>' : ''}
       <span class="inline-flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs text-soft">
         <i class="h-1.5 w-1.5 rounded-full ${healthy ? 'bg-accent' : 'bg-rose'}"></i>${healthy ? 'الخدمة تعمل' : 'تحتاج انتباهك'}
       </span>
@@ -279,11 +294,10 @@ const dashboardPage = ({
   </section>
 
   <section class="${card} overflow-hidden">
-    <div class="flex items-center justify-between gap-4 px-4 pb-1 pt-5">
+    <div class="flex items-center justify-between gap-4 px-4 pb-3 pt-5">
       <h2 class="text-sm font-semibold text-muted">أحدث التسجيلات</h2>
       <a href="${escapeHtml(base)}/accounts" class="text-sm text-accent hover:underline">كل الحسابات ‹</a>
     </div>
-    <p class="px-4 pb-3 text-sm text-muted">${escapeHtml(ar(recent.total))} حساب في المجموع</p>
     <ul>${signupRows}</ul>
   </section>
 
@@ -339,7 +353,7 @@ const dashboardPage = ({
 /* Accounts: a read-only list of name, email and registration date.     */
 /* ------------------------------------------------------------------ */
 
-const accountsPage = ({ base, nonce, rows, total, page, pages, q }) => {
+const accountsPage = ({ base, nonce, rows, page, pages, q, preview = false }) => {
   const rowsHtml = rows.length
     ? rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1.1fr_1.7fr_auto] sm:items-center sm:gap-4">
         <span class="truncate font-medium">${escapeHtml(row.name)}</span>
@@ -348,15 +362,18 @@ const accountsPage = ({ base, nonce, rows, total, page, pages, q }) => {
       </li>`).join('')
     : `<li class="px-4 py-14 text-center text-sm text-muted">${q ? 'لا توجد حسابات مطابقة لهذا البحث.' : 'لا توجد حسابات بعد.'}</li>`;
 
+  /*
+   * Every form here posts. A search term is a name or an email, and a URL is
+   * copied, cached, kept in history and written to logs by things nobody here
+   * controls; a term in a query string would leak exactly the data this page
+   * exists to keep quiet. So the term travels in the request body, the answer
+   * comes back as a rendered page, and no redirect ever carries it.
+   */
   const pager = pages > 1
     ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
-        ${page > 1
-    ? `<a href="${escapeHtml(base)}/accounts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(page - 1) }).toString()}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأحدث ‹</a>`
-    : '<span></span>'}
+        ${page > 1 ? pagerButton(base, q, page - 1, 'الأحدث ‹') : '<span></span>'}
         <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
-        ${page < pages
-    ? `<a href="${escapeHtml(base)}/accounts?${new URLSearchParams({ ...(q ? { q } : {}), page: String(page + 1) }).toString()}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأقدم ›</a>`
-    : '<span></span>'}
+        ${page < pages ? pagerButton(base, q, page + 1, 'الأقدم ›') : '<span></span>'}
       </nav>`
     : '';
 
@@ -364,10 +381,11 @@ const accountsPage = ({ base, nonce, rows, total, page, pages, q }) => {
     title: 'الحسابات',
     nonce,
     base,
+    preview,
     active: 'accounts',
     body: `
 <h1 class="sr-only">الحسابات</h1>
-<form method="get" action="${escapeHtml(base)}/accounts" class="mb-4 flex flex-col gap-2.5 sm:flex-row">
+<form method="post" action="${escapeHtml(base)}/accounts" class="mb-4 flex flex-col gap-2.5 sm:flex-row">
   <label for="q" class="sr-only">بحث بالاسم أو البريد الإلكتروني</label>
   <input id="q" name="q" value="${escapeHtml(q)}" type="search" placeholder="ابحث بالاسم أو البريد الإلكتروني"
     class="h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-text placeholder:text-muted focus:border-line-strong sm:h-11">
@@ -375,8 +393,10 @@ const accountsPage = ({ base, nonce, rows, total, page, pages, q }) => {
 </form>
 
 <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-  <p>${escapeHtml(ar(total))} حساب${q ? ` يطابق «${escapeHtml(q)}»` : ''}</p>
-  <p>الأحدث أولًا</p>
+  <p>${q ? `نتائج البحث عن «${escapeHtml(q)}»` : 'أحدث التسجيلات أولًا'}</p>
+  ${q ? `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+    <button type="submit" class="text-sm text-accent hover:underline">إلغاء البحث</button>
+  </form>` : '<p>الاسم والبريد وتاريخ التسجيل فقط</p>'}
 </div>
 
 <ul class="overflow-hidden rounded-2xl border border-line bg-surface">${rowsHtml}</ul>
@@ -384,4 +404,10 @@ ${pager}`,
   });
 };
 
-module.exports = { loginPage, dashboardPage, accountsPage, escapeHtml };
+const pagerButton = (base, q, target, label) => `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+  <input type="hidden" name="q" value="${escapeHtml(q || '')}">
+  <input type="hidden" name="page" value="${escapeHtml(String(target))}">
+  <button type="submit" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">${escapeHtml(label)}</button>
+</form>`;
+
+module.exports = { loginPage, dashboardPage, accountsPage, escapeHtml, ADMIN_CSS };

@@ -25,7 +25,7 @@ const {
   clearCookie,
   readCookie,
 } = require('./session');
-const { loginPage, dashboardPage, accountsPage } = require('./pages');
+const { loginPage, dashboardPage, accountsPage, ADMIN_CSS } = require('./pages');
 const { overview } = require('./data/overview');
 const { listAccounts } = require('./data/accounts');
 
@@ -35,6 +35,9 @@ const lockedMessage = (minutes) => `الباب مقفول مؤقتًا. أعد �
 
 const buildAdminApp = () => {
   const app = express();
+  // Preview mode is a property of this instance, read once: it marks every
+  // internal screen as sample data when the instance is built for a preview.
+  const preview = process.env.ADMIN_PREVIEW === '1';
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -47,10 +50,10 @@ const buildAdminApp = () => {
     res.setHeader('Content-Security-Policy', [
       "default-src 'none'",
       `script-src 'nonce-${nonce}'`,
-      "style-src 'unsafe-inline'",
+      "style-src 'self'",
       "connect-src 'self'",
       "img-src 'self' data:",
-      "form-action 'none'",
+      "form-action 'self'",
       "base-uri 'none'",
       "frame-ancestors 'none'",
     ].join('; '));
@@ -100,6 +103,7 @@ const buildAdminApp = () => {
   });
 
   app.use(express.json({ limit: '4kb' }));
+  app.use(express.urlencoded({ extended: false, limit: '4kb' }));
 
   const base = (req) => req.baseUrl || '';
   const cookiePath = (req) => (req.baseUrl && req.baseUrl.length ? req.baseUrl : '/');
@@ -138,9 +142,11 @@ const buildAdminApp = () => {
       let recent = { rows: [], total: 0 };
       try {
         const listed = await listAccounts({ page: 1, perPage: 5 });
-        recent = { rows: listed.rows, total: listed.total };
+        // The rows only. A count of accounts is still a number about people,
+        // and this page does not carry numbers about people.
+        recent = { rows: listed.rows };
       } catch (error) {
-        recent = { rows: [], total: 0 };
+        recent = { rows: [] };
       }
 
       res.type('html').send(dashboardPage({
@@ -152,6 +158,7 @@ const buildAdminApp = () => {
         recoveryCodesLeft: (current.identity.recoveryCodes || []).filter((entry) => !entry.usedAt).length,
         data,
         dataError,
+        preview,
         recent,
       }));
     } catch (error) {
@@ -162,7 +169,7 @@ const buildAdminApp = () => {
   // The approved read: name, email and registration date, searchable, read-only.
   // There is no route here that changes an account, and none that reads anything
   // else about a person.
-  app.get('/accounts', async (req, res, next) => {
+  const showAccounts = async (req, res, next, { q = '', page = 1 } = {}) => {
     try {
       const current = await currentSession(req);
       if (!current) {
@@ -170,18 +177,35 @@ const buildAdminApp = () => {
         return;
       }
 
-      const q = String((req.query && req.query.q) || '').slice(0, 80);
-      const page = Number((req.query && req.query.page) || 1) || 1;
-      const listed = await listAccounts({ q, page });
-
+      const listed = await listAccounts({ q: String(q).slice(0, 80), page });
       res.type('html').send(accountsPage({
         base: base(req),
         nonce: res.locals.nonce,
+        preview,
         ...listed,
       }));
     } catch (error) {
       next(error);
     }
+  };
+
+  /*
+   * A plain GET is the empty list, and it reads no query string. A search term
+   * is somebody's name or email: if it arrived in a URL it would sit in browser
+   * history, in any proxy or server log, in a Referer, and in whatever sits in
+   * front of this app. So the term only ever travels in a POST body, and the
+   * answer is the rendered page itself, never a redirect that carries it.
+   */
+  app.get('/accounts', (req, res, next) => showAccounts(req, res, next, {}));
+
+  app.post('/accounts', (req, res, next) => showAccounts(req, res, next, {
+    q: (req.body && req.body.q) || '',
+    page: Number((req.body && req.body.page) || 1) || 1,
+  }));
+
+  // The compiled stylesheet, with its licence notice, as its own response.
+  app.get('/assets/admin.css', (req, res) => {
+    res.type('text/css').send(ADMIN_CSS);
   });
 
   app.get('/api/session', async (req, res, next) => {
@@ -283,9 +307,9 @@ const buildAdminApp = () => {
 
   // Errors are logged on the server and answered without detail.
   app.use((error, req, res, _next) => {
-    console.error('[ADMIN]', req.method, req.originalUrl, '→', error.message);
+    console.error('[ADMIN]', req.method, req.path, '→', error.message);
     if (res.headersSent) return;
-    res.status(500).json({ ok: false, message: 'حصل خطأ. جرّب تاني.' });
+    res.status(500).json({ ok: false, message: 'حصل خطأ. أعد المحاولة.' });
   });
 
   return app;
