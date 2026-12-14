@@ -420,7 +420,6 @@ const pagerButton = (base, q, target, label) => `<form method="post" action="${e
 const ANNOUNCEMENT_LABEL = {
   'announcement.draft': 'مسودة محفوظة',
   'announcement.publish': 'نشر إعلان',
-  'announcement.retire': 'إزالة إعلان سابق',
   'announcement.remove': 'إزالة إعلان',
 };
 
@@ -507,7 +506,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     <p class="mt-3 text-xs leading-6 text-muted">هذه معاينة داخل اللوحة. ظهوره للناس داخل التطبيق خطوة لاحقة، وغير مفعّلة الآن.</p>
     ${draft ? `<form method="post" action="${escapeHtml(base)}/announcements/publish" class="mt-3">
       <input type="hidden" name="id" value="${escapeHtml(String(draft._id))}">
-      <button type="submit" data-confirm="سيظهر هذا الإعلان لكل من يفتح التطبيق. أنشر؟"
+      <button type="submit"
         class="h-11 rounded-xl border border-accent/50 px-5 text-sm font-semibold text-accent transition-colors hover:bg-raised">نشر الآن</button>
     </form>` : ''}
   </section>
@@ -523,7 +522,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
       <div class="mt-3 flex flex-wrap items-center gap-3">
         <form method="post" action="${escapeHtml(base)}/announcements/remove">
           <input type="hidden" name="id" value="${escapeHtml(String(live._id))}">
-          <button type="submit" data-confirm="سيُزال الإعلان من التطبيق. أُزيل؟"
+          <button type="submit"
             class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إزالة</button>
         </form>
         <span class="text-xs text-muted">نُشر ${stamp(live.publishedAt)}</span>
@@ -534,16 +533,46 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     ${archivedList}
   </div>
 </section>
-
-<script nonce="${nonce}">
-(function () {
-  document.querySelectorAll('[data-confirm]').forEach(function (button) {
-    button.addEventListener('click', function (event) {
-      if (!window.confirm(button.getAttribute('data-confirm'))) event.preventDefault();
-    });
+`,
   });
-})();
-</script>`,
+};
+
+/*
+ * The step between a click and a write.
+ *
+ * Publishing or removing changes what every person using the app sees, so it is
+ * never one click: the screen shows exactly what would change, names what would
+ * be replaced, and only the confirm button carries the flag the server acts on.
+ * It is a page, not a browser dialog, so it works with scripts off.
+ */
+const confirmPage = ({ base, nonce, preview = false, kind, id, announcement, replaces = null }) => {
+  const publishing = kind === 'publish';
+  return shell({
+    title: publishing ? 'تأكيد النشر' : 'تأكيد الإزالة',
+    nonce,
+    base,
+    preview,
+    active: 'announcements',
+    body: `
+<h1 class="sr-only">${publishing ? 'تأكيد النشر' : 'تأكيد الإزالة'}</h1>
+<section class="${card} mx-auto max-w-xl p-6">
+  <h2 class="text-lg font-bold">${publishing ? 'انشر هذا الإعلان؟' : 'أزل هذا الإعلان؟'}</h2>
+  <p class="mt-1.5 text-sm leading-6 text-muted">${publishing
+    ? 'سيظهر لكل من يفتح التطبيق بعد هذه الخطوة.'
+    : 'سيتوقف عرضه في التطبيق، ويبقى في السجل.'}</p>
+
+  <div class="mt-4">${bannerPreview(announcement)}</div>
+  ${replaces ? `<p class="mt-3 text-sm text-muted">سيُستبدل بالإعلان الحالي «${escapeHtml(replaces)}».</p>` : ''}
+
+  <div class="mt-5 flex flex-wrap items-center gap-2.5">
+    <form method="post" action="${escapeHtml(base)}/announcements/${publishing ? 'publish' : 'remove'}">
+      <input type="hidden" name="id" value="${escapeHtml(String(id))}">
+      <input type="hidden" name="confirm" value="1">
+      <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">${publishing ? 'نعم، انشر' : 'نعم، أزل'}</button>
+    </form>
+    <a href="${escapeHtml(base)}/announcements" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إلغاء</a>
+  </div>
+</section>`,
   });
 };
 
@@ -560,6 +589,7 @@ const changesPage = ({ base, nonce, preview = false, rows = [], page = 1, pages 
         <span class="min-w-0">
           <span class="text-sm font-medium ${tone}">${escapeHtml(label)}</span>
           ${row.summary ? `<span class="ms-2 truncate text-sm text-muted">${escapeHtml(row.summary)}</span>` : ''}
+          ${row.detail ? `<span class="block text-xs text-muted">استُبدل: ${escapeHtml(row.detail)}</span>` : ''}
         </span>
         <span class="text-xs text-muted sm:justify-self-end">${stamp(row.at)}</span>
       </li>`;
@@ -593,5 +623,5 @@ ${pager}`,
 };
 
 module.exports = {
-  loginPage, dashboardPage, accountsPage, announcementsPage, changesPage, escapeHtml, ADMIN_CSS,
+  loginPage, dashboardPage, accountsPage, announcementsPage, changesPage, confirmPage, escapeHtml, ADMIN_CSS,
 };

@@ -63,8 +63,13 @@ const saveDraft = async ({ title, body, actor }) => {
 };
 
 /**
- * Publish the draft, or a named draft. Whatever was live is retired first, and
- * both moves are written down.
+ * Publish the draft, or a named draft.
+ *
+ * One operation, one log line: replacing whatever was live is part of this, so
+ * it is written as the detail of the publish line rather than as a separate
+ * line that could survive on its own. The state changes come first and the log
+ * line last; if the log write fails, everything goes back to how it was, so the
+ * app and the record never disagree about what is published.
  */
 const publish = async ({ id, actor }) => {
   const target = id
@@ -75,38 +80,64 @@ const publish = async ({ id, actor }) => {
 
   const now = new Date();
   const previous = await Announcement.findOne({ state: 'live' });
+  const replaces = previous && String(previous._id) !== String(target._id) ? previous : null;
 
-  if (previous && String(previous._id) !== String(target._id)) {
-    previous.state = 'archived';
-    previous.archivedAt = now;
-    previous.updatedAt = now;
-    await previous.save();
+  const targetBefore = { state: target.state, publishedAt: target.publishedAt, updatedAt: target.updatedAt, actor: target.actor };
+  const previousBefore = replaces
+    ? { state: replaces.state, archivedAt: replaces.archivedAt, updatedAt: replaces.updatedAt }
+    : null;
+
+  const restore = async () => {
+    target.state = targetBefore.state;
+    target.publishedAt = targetBefore.publishedAt;
+    target.updatedAt = targetBefore.updatedAt;
+    target.actor = targetBefore.actor;
+    await target.save();
+
+    if (replaces && previousBefore) {
+      replaces.state = previousBefore.state;
+      replaces.archivedAt = previousBefore.archivedAt;
+      replaces.updatedAt = previousBefore.updatedAt;
+      await replaces.save();
+    }
+  };
+
+  try {
+    if (replaces) {
+      replaces.state = 'archived';
+      replaces.archivedAt = now;
+      replaces.updatedAt = now;
+      await replaces.save();
+    }
+
+    target.state = 'live';
+    target.publishedAt = now;
+    target.updatedAt = now;
+    target.actor = actor;
+    await target.save();
 
     await record({
       actor,
-      action: 'announcement.retire',
-      targetId: String(previous._id),
-      summary: previous.title,
+      action: 'announcement.publish',
+      targetId: String(target._id),
+      summary: target.title,
+      detail: replaces ? replaces.title : '',
     });
+  } catch (error) {
+    // Put the board back. If even this fails, the caller gets the error and the
+    // screen shows nothing published, which is the safe side of a partial write.
+    try {
+      await restore();
+    } catch (restoreError) {
+      error.restoreError = restoreError.message;
+    }
+    throw error;
   }
 
-  target.state = 'live';
-  target.publishedAt = now;
-  target.updatedAt = now;
-  target.actor = actor;
-  await target.save();
-
-  await record({
-    actor,
-    action: 'announcement.publish',
-    targetId: String(target._id),
-    summary: target.title,
-  });
-
-  return { ok: true, announcement: target.toObject(), retired: previous ? previous.title : null };
+  return { ok: true, announcement: target.toObject(), replaced: replaces ? replaces.title : null };
 };
 
-/** Take the live announcement down. Archived, never deleted. */
+/** Take the live announcement down. Archived, never deleted, and logged in the same step. */
 const remove = async ({ id, actor }) => {
   const target = id
     ? await Announcement.findOne({ _id: id, state: 'live' })
@@ -115,18 +146,33 @@ const remove = async ({ id, actor }) => {
   if (!target) return { ok: false, reason: 'no-live' };
 
   const now = new Date();
-  target.state = 'archived';
-  target.archivedAt = now;
-  target.updatedAt = now;
-  target.actor = actor;
-  await target.save();
+  const before = { state: target.state, archivedAt: target.archivedAt, updatedAt: target.updatedAt, actor: target.actor };
 
-  await record({
-    actor,
-    action: 'announcement.remove',
-    targetId: String(target._id),
-    summary: target.title,
-  });
+  try {
+    target.state = 'archived';
+    target.archivedAt = now;
+    target.updatedAt = now;
+    target.actor = actor;
+    await target.save();
+
+    await record({
+      actor,
+      action: 'announcement.remove',
+      targetId: String(target._id),
+      summary: target.title,
+    });
+  } catch (error) {
+    try {
+      target.state = before.state;
+      target.archivedAt = before.archivedAt;
+      target.updatedAt = before.updatedAt;
+      target.actor = before.actor;
+      await target.save();
+    } catch (restoreError) {
+      error.restoreError = restoreError.message;
+    }
+    throw error;
+  }
 
   return { ok: true, announcement: target.toObject() };
 };

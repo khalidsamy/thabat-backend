@@ -32,6 +32,7 @@ const {
   accountsPage,
   announcementsPage,
   changesPage,
+  confirmPage,
   ADMIN_CSS,
 } = require('./pages');
 const { overview } = require('./data/overview');
@@ -281,20 +282,44 @@ const buildAdminApp = () => {
     }
   });
 
+  /*
+   * Two steps, always. The first post renders the confirmation screen and writes
+   * nothing; only the post that carries `confirm=1` writes. A click alone is not
+   * consent to change what every person using the app sees, and a page works
+   * whether or not scripts are on.
+   */
   app.post('/announcements/publish', async (req, res, next) => {
     try {
       await withSession(req, res, async (current) => {
         const raw = req.body && req.body.id;
-        const out = await announcements.publish({
-          id: mongoose.isValidObjectId(raw) ? raw : null,
-          actor: current.identity.username,
-        });
+        const id = mongoose.isValidObjectId(raw) ? raw : null;
+        const confirmed = req.body && req.body.confirm === '1';
 
+        if (!confirmed) {
+          const board = await announcements.board();
+          const target = id
+            ? await announcements.board().then((view) => (view.draft && String(view.draft._id) === String(id) ? view.draft : null))
+            : board.draft;
+
+          if (!target) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
+
+          return res.type('html').send(confirmPage({
+            base: base(req),
+            nonce: res.locals.nonce,
+            preview,
+            kind: 'publish',
+            id: target._id,
+            announcement: target,
+            replaces: board.live ? board.live.title : null,
+          }));
+        }
+
+        const out = await announcements.publish({ id, actor: current.identity.username });
         if (!out.ok) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
 
         return showAnnouncements(req, res, {
-          notice: out.retired
-            ? `نُشر الإعلان، وأُزيل الإعلان السابق «${out.retired}».`
+          notice: out.replaced
+            ? `نُشر الإعلان، واستُبدل بالإعلان السابق «${out.replaced}».`
             : 'نُشر الإعلان. سيظهر لمن يفتح التطبيق.',
         });
       });
@@ -307,11 +332,28 @@ const buildAdminApp = () => {
     try {
       await withSession(req, res, async (current) => {
         const raw = req.body && req.body.id;
-        const out = await announcements.remove({
-          id: mongoose.isValidObjectId(raw) ? raw : null,
-          actor: current.identity.username,
-        });
+        const id = mongoose.isValidObjectId(raw) ? raw : null;
+        const confirmed = req.body && req.body.confirm === '1';
 
+        if (!confirmed) {
+          const board = await announcements.board();
+          const target = id
+            ? (board.live && String(board.live._id) === String(id) ? board.live : null)
+            : board.live;
+
+          if (!target) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+
+          return res.type('html').send(confirmPage({
+            base: base(req),
+            nonce: res.locals.nonce,
+            preview,
+            kind: 'remove',
+            id: target._id,
+            announcement: target,
+          }));
+        }
+
+        const out = await announcements.remove({ id, actor: current.identity.username });
         if (!out.ok) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
         return showAnnouncements(req, res, { notice: 'أُزيل الإعلان. التطبيق لا يعرض شيئًا الآن.' });
       });

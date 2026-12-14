@@ -14,16 +14,16 @@ const adminChangeSchema = new mongoose.Schema(
     action: {
       type: String,
       required: true,
-      enum: [
-        'announcement.draft',
-        'announcement.publish',
-        'announcement.retire',
-        'announcement.remove',
-      ],
+      // One line per operation the owner performed. Replacing an announcement
+      // is part of publishing a new one, so it is a detail on that line rather
+      // than a second line that could be lost on its own.
+      enum: ['announcement.draft', 'announcement.publish', 'announcement.remove'],
     },
     targetType: { type: String, required: true },
     targetId: { type: String, default: '' },
     summary: { type: String, default: '', maxlength: 120 },
+    // What the operation displaced, when it displaced something.
+    detail: { type: String, default: '', maxlength: 120 },
   },
   { versionKey: false },
 );

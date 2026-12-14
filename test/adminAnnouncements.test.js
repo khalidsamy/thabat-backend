@@ -35,6 +35,7 @@ let mongo;
 let server;
 let base;
 let cookie;
+let identity;
 
 const reset = async () => {
   await Announcement.deleteMany({});
@@ -53,7 +54,7 @@ test.before(async () => {
   await mongoose.connect(mongo.getUri());
   await reset();
 
-  const identity = await AdminIdentity.create({
+  identity = await AdminIdentity.create({
     username: 'owner',
     passwordHash: '$2b$12$notarealhashnotarealhashnotarealhashnotarealhashnotareal',
     totpSecretSealed: 'sealed-for-test',
@@ -129,21 +130,21 @@ test('publishing is explicit, and it retires what was live', { skip }, async () 
   await announcements.saveDraft({ title: 'الإعلان الثاني', body: 'نص ثانٍ.', actor: 'owner' });
   const second = await announcements.publish({ actor: 'owner' });
   assert.equal(second.ok, true);
-  assert.equal(second.retired, 'الإعلان الأول');
+  assert.equal(second.replaced, 'الإعلان الأول');
 
   board = await announcements.board();
   assert.equal(board.live.title, 'الإعلان الثاني', 'only one announcement is ever live');
   assert.equal(board.archived[0].title, 'الإعلان الأول', 'the older one is archived, not deleted');
   assert.equal(await Announcement.countDocuments({}), 2, 'nothing was erased');
 
-  const actions = (await changes.history()).rows.map((row) => row.action);
-  assert.deepEqual(actions, [
-    'announcement.publish',
-    'announcement.retire',
-    'announcement.draft',
+  const rows = (await changes.history()).rows;
+  assert.deepEqual(rows.map((row) => row.action), [
     'announcement.publish',
     'announcement.draft',
-  ], 'every move is in the log, newest first');
+    'announcement.publish',
+    'announcement.draft',
+  ], 'one line per operation, newest first');
+  assert.equal(rows[0].detail, 'الإعلان الأول', 'the replaced announcement is named on the same line');
 });
 
 test('removing takes it down and keeps the record', { skip }, async () => {
@@ -257,7 +258,7 @@ test('the change log page lists what happened, newest first, with no personal da
   }
 });
 
-test('a form post drives the whole flow through the door', { skip }, async () => {
+test('a form post drives the whole flow, and a click alone writes nothing', { skip }, async () => {
   await reset();
 
   const saved = await fetch(base + '/announcements/draft', form({
@@ -267,17 +268,91 @@ test('a form post drives the whole flow through the door', { skip }, async () =>
   assert.equal(saved.status, 200);
   assert.match(await saved.text(), /حُفظت المسودة/);
 
-  const published = await fetch(base + '/announcements/publish', form({}));
-  assert.equal(published.status, 200);
+  // The first post is a question, not a write.
+  const asked = await fetch(base + '/announcements/publish', form({}));
+  const askedHtml = await asked.text();
+  assert.equal(asked.status, 200);
+  assert.match(askedHtml, /انشر هذا الإعلان/);
+  assert.match(askedHtml, /نعم، انشر/);
+  assert.equal((await announcements.board()).live, null, 'nothing was published by the question');
+  assert.equal((await changes.history()).rows.length, 1, 'only the draft is in the log');
+
+  const published = await fetch(base + '/announcements/publish', form({ confirm: '1' }));
   assert.match(await published.text(), /نُشر الإعلان/);
+  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج');
 
-  const board = await announcements.board();
-  assert.equal(board.live.title, 'إعلان من النموذج');
+  // The same two steps on the way down.
+  const askRemove = await fetch(base + '/announcements/remove', form({}));
+  assert.match(await askRemove.text(), /أزل هذا الإعلان/);
+  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج', 'still live after the question');
 
-  const removed = await fetch(base + '/announcements/remove', form({}));
+  const removed = await fetch(base + '/announcements/remove', form({ confirm: '1' }));
   assert.match(await removed.text(), /أُزيل الإعلان/);
   assert.equal((await announcements.board()).live, null);
 
   const log = (await changes.history()).rows.map((row) => row.action);
   assert.deepEqual(log, ['announcement.remove', 'announcement.publish', 'announcement.draft']);
+});
+
+test('announcement text is plain text everywhere it appears', { skip }, async () => {
+  await reset();
+
+  const hostile = '<script>alert(1)</script>';
+  await fetch(base + '/announcements/draft', form({ title: hostile, body: hostile + ' "quoted"' }));
+
+  const page = await (await fetch(base + '/announcements', { headers: { cookie } })).text();
+  assert.equal(page.includes('<script>alert(1)</script>'), false, 'the tag never reaches the page');
+  assert.match(page, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  await fetch(base + '/announcements/publish', form({ confirm: '1' }));
+  const log = await (await fetch(base + '/changes', { headers: { cookie } })).text();
+  assert.equal(log.includes('<script>alert(1)</script>'), false, 'the log escapes it too');
+  assert.match(log, /&lt;script&gt;/);
+});
+
+test('a failed write leaves the board and the log as they were', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'القديم', body: 'نص.', actor: 'owner' });
+  await announcements.publish({ actor: 'owner' });
+  await announcements.saveDraft({ title: 'الجديد', body: 'نص.', actor: 'owner' });
+
+  const logBefore = (await changes.history()).rows.length;
+  const original = AdminChange.create;
+  AdminChange.create = () => { throw new Error('the log is unwritable'); };
+
+  try {
+    await assert.rejects(() => announcements.publish({ actor: 'owner' }), /unwritable/);
+  } finally {
+    AdminChange.create = original;
+  }
+
+  const board = await announcements.board();
+  assert.equal(board.live.title, 'القديم', 'the old announcement is still the live one');
+  assert.equal(board.draft.title, 'الجديد', 'the new one is still a draft');
+  assert.equal((await changes.history()).rows.length, logBefore, 'no line was written');
+
+  // And with the log writable again the same call goes through.
+  const out = await announcements.publish({ actor: 'owner' });
+  assert.equal(out.ok, true);
+  assert.equal((await announcements.board()).live.title, 'الجديد');
+});
+
+test('a revoked session cannot write', { skip }, async () => {
+  await reset();
+  const { token } = await startSession(identity._id);
+  const staleCookie = `${COOKIE_NAME}=${token}`;
+  await require('../src/admin/session').revokeSession(token);
+
+  for (const path of ['/announcements/draft', '/announcements/publish', '/announcements/remove']) {
+    const res = await fetch(base + path, {
+      method: 'POST',
+      headers: { cookie: staleCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'title=بلا%20جلسة&body=نص&confirm=1',
+    });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /العبارة السرية/);
+  }
+
+  assert.equal(await Announcement.countDocuments({}), 0);
+  assert.equal(await AdminChange.countDocuments({}), 0);
 });
