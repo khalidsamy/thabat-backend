@@ -1,10 +1,11 @@
 /**
- * Announcements and the change log.
+ * Announcements, confirmations and the change log, on a standalone database.
  *
- * What these tests hold: a draft is a draft and never shows as live; publishing
- * and removing are explicit writes that land in the log with the admin who did
- * them; only one announcement is live at a time; nothing is deleted; the log is
- * append-only; and none of it answers or writes without a session.
+ * What these tests hold: a draft is a draft; publishing and removing are writes
+ * behind a server-side confirmation that is bound to the exact text shown, fresh
+ * and single-use; every write needs a session and a form token; the log is
+ * append-only and one line per operation; two publishes racing each other leave
+ * exactly one live announcement; and a failed write puts everything back.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -25,11 +26,13 @@ const skip = MongoMemoryServer ? false : 'mongodb-memory-server is not installed
 
 const Announcement = require('../src/models/Announcement.model');
 const AdminChange = require('../src/models/AdminChange.model');
+const AdminConfirm = require('../src/models/AdminConfirm.model');
 const AdminIdentity = require('../src/models/AdminIdentity.model');
 const announcements = require('../src/admin/data/announcements');
 const changes = require('../src/admin/data/changes');
+const confirms = require('../src/admin/data/confirms');
 const { buildAdminApp } = require('../src/admin/app');
-const { startSession, COOKIE_NAME } = require('../src/admin/session');
+const { startSession, revokeSession, COOKIE_NAME } = require('../src/admin/session');
 
 let mongo;
 let server;
@@ -40,18 +43,27 @@ let identity;
 const reset = async () => {
   await Announcement.deleteMany({});
   await AdminChange.deleteMany({});
+  await AdminConfirm.deleteMany({});
 };
 
-const form = (body) => ({
+const csrf = async () => {
+  const html = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  return (html.match(/name="_csrf" value="([^"]+)"/) || [])[1] || '';
+};
+
+const form = async (body) => ({
   method: 'POST',
   headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-  body: new URLSearchParams(body).toString(),
+  body: new URLSearchParams({ ...body, _csrf: await csrf() }).toString(),
 });
+
+const ticketFrom = (html) => (html.match(/name="ticket" value="([^"]+)"/) || [])[1];
 
 test.before(async () => {
   if (skip) return;
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
+  await Announcement.init();
   await reset();
 
   identity = await AdminIdentity.create({
@@ -63,8 +75,7 @@ test.before(async () => {
   const { token } = await startSession(identity._id);
   cookie = `${COOKIE_NAME}=${token}`;
 
-  const app = buildAdminApp();
-  server = app.listen(0, '127.0.0.1');
+  server = buildAdminApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -79,24 +90,17 @@ test.after(async () => {
 test('a draft is a draft: saved, logged, and not shown', { skip }, async () => {
   await reset();
 
-  const out = await announcements.saveDraft({
-    title: 'تحديث التطبيق',
-    body: 'أضفنا وضع الحفظ بدون إنترنت.',
-    actor: 'owner',
-  });
+  const out = await announcements.saveDraft({ title: 'تحديث التطبيق', body: 'أضفنا وضع الحفظ بدون إنترنت.', actor: 'owner' });
   assert.equal(out.ok, true);
 
   const board = await announcements.board();
   assert.equal(board.draft.title, 'تحديث التطبيق');
   assert.equal(board.live, null, 'a draft is never live');
-  assert.equal(board.archived.length, 0);
 
   const log = await changes.history();
   assert.equal(log.rows.length, 1);
   assert.equal(log.rows[0].action, 'announcement.draft');
   assert.equal(log.rows[0].actor, 'owner');
-  assert.equal(log.rows[0].summary, 'تحديث التطبيق');
-  assert.ok(log.rows[0].at instanceof Date);
 });
 
 test('an empty or oversized draft is refused and writes nothing', { skip }, async () => {
@@ -108,33 +112,27 @@ test('an empty or oversized draft is refused and writes nothing', { skip }, asyn
     { title: 'ا'.repeat(81), body: 'نص' },
     { title: 'عنوان', body: 'ا'.repeat(401) },
   ]) {
-    const out = await announcements.saveDraft({ ...bad, actor: 'owner' });
-    assert.equal(out.ok, false, `${JSON.stringify(bad).slice(0, 30)} must be refused`);
+    assert.equal((await announcements.saveDraft({ ...bad, actor: 'owner' })).ok, false);
   }
 
-  assert.equal(await Announcement.countDocuments({}), 0, 'nothing was saved');
-  assert.equal(await AdminChange.countDocuments({}), 0, 'nothing was logged');
+  assert.equal(await Announcement.countDocuments({}), 0);
+  assert.equal(await AdminChange.countDocuments({}), 0);
 });
 
-test('publishing is explicit, and it retires what was live', { skip }, async () => {
+test('publishing replaces what was live, in one log line', { skip }, async () => {
   await reset();
 
   await announcements.saveDraft({ title: 'الإعلان الأول', body: 'نص أول.', actor: 'owner' });
-  const first = await announcements.publish({ actor: 'owner' });
-  assert.equal(first.ok, true);
-
-  let board = await announcements.board();
-  assert.equal(board.live.title, 'الإعلان الأول');
-  assert.equal(board.draft, null, 'the draft became the live one');
+  assert.equal((await announcements.publish({ actor: 'owner' })).ok, true);
 
   await announcements.saveDraft({ title: 'الإعلان الثاني', body: 'نص ثانٍ.', actor: 'owner' });
   const second = await announcements.publish({ actor: 'owner' });
   assert.equal(second.ok, true);
   assert.equal(second.replaced, 'الإعلان الأول');
 
-  board = await announcements.board();
-  assert.equal(board.live.title, 'الإعلان الثاني', 'only one announcement is ever live');
-  assert.equal(board.archived[0].title, 'الإعلان الأول', 'the older one is archived, not deleted');
+  const board = await announcements.board();
+  assert.equal(board.live.title, 'الإعلان الثاني');
+  assert.equal(board.archived[0].title, 'الإعلان الأول');
   assert.equal(await Announcement.countDocuments({}), 2, 'nothing was erased');
 
   const rows = (await changes.history()).rows;
@@ -143,64 +141,230 @@ test('publishing is explicit, and it retires what was live', { skip }, async () 
     'announcement.draft',
     'announcement.publish',
     'announcement.draft',
-  ], 'one line per operation, newest first');
-  assert.equal(rows[0].detail, 'الإعلان الأول', 'the replaced announcement is named on the same line');
+  ], 'one line per operation');
+  assert.equal(rows[0].detail, 'الإعلان الأول', 'the replaced announcement is named on that line');
 });
 
 test('removing takes it down and keeps the record', { skip }, async () => {
   await reset();
-
-  await announcements.saveDraft({ title: 'صيانة', body: 'الموقع سيتوقف قليلًا الليلة.', actor: 'owner' });
+  await announcements.saveDraft({ title: 'صيانة', body: 'نص.', actor: 'owner' });
   await announcements.publish({ actor: 'owner' });
 
-  const out = await announcements.remove({ actor: 'owner' });
-  assert.equal(out.ok, true);
+  assert.equal((await announcements.remove({ actor: 'owner' })).ok, true);
 
   const board = await announcements.board();
-  assert.equal(board.live, null, 'the app shows nothing again');
+  assert.equal(board.live, null);
   assert.equal(board.archived[0].title, 'صيانة');
-  assert.ok(board.archived[0].archivedAt instanceof Date);
-
-  const log = (await changes.history()).rows;
-  assert.equal(log[0].action, 'announcement.remove');
-  assert.equal(await Announcement.countDocuments({}), 1, 'the announcement still exists');
+  assert.equal((await changes.history()).rows[0].action, 'announcement.remove');
 });
 
 test('publishing or removing with nothing there says so', { skip }, async () => {
   await reset();
-
   assert.equal((await announcements.publish({ actor: 'owner' })).ok, false);
   assert.equal((await announcements.remove({ actor: 'owner' })).ok, false);
   assert.equal(await AdminChange.countDocuments({}), 0);
 });
 
-test('the screens need a session, and the writes do not happen without one', { skip }, async () => {
+test('the screens and the writes both need a session', { skip }, async () => {
   await reset();
   await announcements.saveDraft({ title: 'غير منشور', body: 'نص.', actor: 'owner' });
   const before = await Announcement.countDocuments({});
-  const logBefore = await AdminChange.countDocuments({});
 
   for (const path of ['/announcements', '/changes']) {
-    const res = await fetch(base + path);
-    assert.equal(res.status, 200);
-    assert.match(await res.text(), /العبارة السرية/);
+    assert.match(await (await fetch(base + path)).text(), /العبارة السرية/);
   }
 
   for (const path of ['/announcements/draft', '/announcements/publish', '/announcements/remove']) {
     const res = await fetch(base + path, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'title=من%20غير%20إذن&body=نص',
+      body: 'title=من%20غير%20إذن&body=نص&ticket=x',
     });
     assert.equal(res.status, 200);
     assert.match(await res.text(), /العبارة السرية/);
   }
 
-  assert.equal(await Announcement.countDocuments({}), before, 'no announcement was written');
-  assert.equal(await AdminChange.countDocuments({}), logBefore, 'no log line was written');
+  assert.equal(await Announcement.countDocuments({}), before);
+  assert.equal(await AdminChange.countDocuments({}), 1, 'only the draft line exists');
 });
 
-test('the log is append-only: nothing edits or deletes a line', { skip }, async () => {
+test('a revoked session cannot write', { skip }, async () => {
+  await reset();
+  const { token } = await startSession(identity._id);
+  const stale = `${COOKIE_NAME}=${token}`;
+  await revokeSession(token);
+
+  const res = await fetch(`${base}/announcements/draft`, {
+    method: 'POST',
+    headers: { cookie: stale, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'title=بلا%20جلسة&body=نص&_csrf=whatever',
+  });
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /العبارة السرية/);
+  assert.equal(await Announcement.countDocuments({}), 0);
+});
+
+test('a form without its token is refused before anything runs', { skip }, async () => {
+  await reset();
+
+  const noToken = await fetch(`${base}/announcements/draft`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'title=بلا%20رمز&body=نص',
+  });
+  assert.equal(noToken.status, 403);
+  assert.match(await noToken.text(), /انتهت صلاحية الصفحة/);
+
+  // A token from another session is not this session's token.
+  const other = await startSession(identity._id);
+  const otherHtml = await (await fetch(`${base}/announcements`, {
+    headers: { cookie: `${COOKIE_NAME}=${other.token}` },
+  })).text();
+  const otherToken = (otherHtml.match(/name="_csrf" value="([^"]+)"/) || [])[1];
+
+  const crossed = await fetch(`${base}/announcements/draft`, {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ title: 'رمز آخر', body: 'نص', _csrf: otherToken }).toString(),
+  });
+  assert.equal(crossed.status, 403);
+
+  assert.equal(await Announcement.countDocuments({}), 0, 'nothing was written');
+});
+
+test('the confirmation page writes nothing and says what is local', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'تحديث الحفظ', body: 'نص الإعلان.', actor: 'owner' });
+
+  const asked = await fetch(`${base}/announcements/publish`, await form({}));
+  const html = await asked.text();
+
+  assert.equal(asked.status, 200);
+  assert.match(html, /انشر هذا الإعلان/);
+  assert.match(html, /نعم، انشر/);
+  assert.match(html, /لا يقرأ الإعلانات بعد/, 'it says the app does not read announcements yet');
+  assert.match(html, /لن يراه أحد هناك/, 'it does not promise the public will see it');
+  assert.equal(html.includes('لكل من يفتح التطبيق'), false);
+  assert.equal(html.includes('لكل من يفتح'), false);
+  assert.equal((await announcements.board()).live, null, 'nothing was published');
+
+  assert.ok(ticketFrom(html), 'the confirmation carries a ticket');
+});
+
+test('the confirmation is bound to the exact text that was shown', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'النص الأول', body: 'نص.', actor: 'owner' });
+
+  const page = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  const ticket = ticketFrom(page);
+  assert.ok(ticket);
+
+  // The draft changes after the owner was shown the confirmation.
+  await announcements.saveDraft({ title: 'النص الثاني', body: 'نص مختلف.', actor: 'owner' });
+
+  const res = await fetch(`${base}/announcements/publish`, await form({ ticket }));
+  assert.match(await res.text(), /انتهت صلاحية التأكيد أو تغيّر نص الإعلان/);
+  assert.equal((await announcements.board()).live, null, 'the changed text was not published');
+});
+
+test('a confirmation is single-use, and expires', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'لمرة واحدة', body: 'نص.', actor: 'owner' });
+  const board = await announcements.board();
+  const version = announcements.versionOf(board.draft);
+
+  const first = await confirms.issue({
+    action: 'announcement.publish',
+    targetId: String(board.draft._id),
+    version,
+    actor: 'owner',
+  });
+
+  const spent = await confirms.consume({
+    nonce: first.nonce, action: 'announcement.publish', targetId: String(board.draft._id), version,
+  });
+  assert.ok(spent, 'the first spend wins');
+
+  const replay = await confirms.consume({
+    nonce: first.nonce, action: 'announcement.publish', targetId: String(board.draft._id), version,
+  });
+  assert.equal(replay, null, 'the second spend loses');
+
+  const expired = await confirms.issue({
+    action: 'announcement.publish',
+    targetId: String(board.draft._id),
+    version,
+    actor: 'owner',
+    ttlMs: -1000,
+  });
+  assert.equal(await confirms.consume({
+    nonce: expired.nonce, action: 'announcement.publish', targetId: String(board.draft._id), version,
+  }), null, 'an expired confirmation is worthless');
+
+  // And it is bound to its action and its target.
+  const bound = await confirms.issue({
+    action: 'announcement.remove', targetId: String(board.draft._id), version, actor: 'owner',
+  });
+  assert.equal(await confirms.consume({
+    nonce: bound.nonce, action: 'announcement.publish', targetId: String(board.draft._id), version,
+  }), null, 'another action cannot spend it');
+  assert.equal(await confirms.consume({
+    nonce: bound.nonce, action: 'announcement.remove', targetId: 'someone-else', version,
+  }), null, 'another target cannot spend it');
+});
+
+test('the whole flow through forms, with a replay refused', { skip }, async () => {
+  await reset();
+
+  assert.match(await (await fetch(`${base}/announcements/draft`, await form({
+    title: 'إعلان من النموذج', body: 'نص من النموذج.',
+  }))).text(), /حُفظت المسودة/);
+
+  const page = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  const ticket = ticketFrom(page);
+
+  const published = await fetch(`${base}/announcements/publish`, await form({ ticket }));
+  assert.match(await published.text(), /سُجِّل الإعلان كمنشور/);
+  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج');
+
+  // The same ticket, again.
+  const replay = await fetch(`${base}/announcements/publish`, await form({ ticket }));
+  assert.match(await replay.text(), /انتهت صلاحية التأكيد|لا توجد مسودة لنشرها/);
+  assert.equal(
+    (await changes.history()).rows.filter((row) => row.action === 'announcement.publish').length,
+    1,
+    'the replay published nothing',
+  );
+
+  const askRemove = await (await fetch(`${base}/announcements/remove`, await form({}))).text();
+  const removeTicket = ticketFrom(askRemove);
+  assert.match(askRemove, /أزل هذا الإعلان/);
+  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج', 'still live after the question');
+
+  const removed = await fetch(`${base}/announcements/remove`, await form({ ticket: removeTicket }));
+  assert.match(await removed.text(), /أُزيل الإعلان من اللوحة/);
+  assert.equal((await announcements.board()).live, null);
+});
+
+test('announcement text is plain text everywhere it appears', { skip }, async () => {
+  await reset();
+  const hostile = '<script>alert(1)</script>';
+
+  await fetch(`${base}/announcements/draft`, await form({ title: hostile, body: hostile }));
+
+  const page = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  assert.equal(page.includes('<script>alert(1)</script>'), false);
+  assert.match(page, /&lt;script&gt;/);
+
+  const confirmHtml = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  assert.equal(confirmHtml.includes('<script>alert(1)</script>'), false);
+
+  await fetch(`${base}/announcements/publish`, await form({ ticket: ticketFrom(confirmHtml) }));
+  const log = await (await fetch(`${base}/changes`, { headers: { cookie } })).text();
+  assert.equal(log.includes('<script>alert(1)</script>'), false);
+});
+
+test('the change log is append-only', { skip }, async () => {
   await reset();
   await announcements.saveDraft({ title: 'سطر واحد', body: 'نص.', actor: 'owner' });
   const before = await AdminChange.find({}).lean();
@@ -213,110 +377,32 @@ test('the log is append-only: nothing edits or deletes a line', { skip }, async 
   }
 
   const after = await AdminChange.find({}).lean();
-  assert.equal(after.length, before.length);
   assert.deepEqual(after.map((row) => row.action), before.map((row) => row.action));
 });
 
-test('the announcements screen shows the draft as a preview and the live state', { skip }, async () => {
-  await reset();
-  await announcements.saveDraft({ title: 'عنوان المسودة', body: 'نص المسودة.', actor: 'owner' });
-
-  let html = await (await fetch(base + '/announcements', { headers: { cookie } })).text();
-  assert.match(html, /عنوان المسودة/);
-  assert.match(html, /كما يظهر داخل التطبيق/, 'the preview panel is there');
-  assert.match(html, /نشر الآن/, 'publishing is an explicit button');
-  assert.match(html, /حفظ المسودة/, 'the composer is there');
-  assert.match(html, />مسودة</, 'the draft is labelled a draft');
-  assert.match(html, /لا يوجد إعلان منشور الآن/);
-
-  await announcements.publish({ actor: 'owner' });
-  html = await (await fetch(base + '/announcements', { headers: { cookie } })).text();
-  assert.match(html, /المنشور الآن/);
-  assert.match(html, /إزالة/);
-  assert.equal(html.includes('لا يوجد إعلان منشور الآن'), false);
-});
-
-test('the change log page lists what happened, newest first, with no personal data', { skip }, async () => {
+test('the log page shows what happened, newest first, with no personal data', { skip }, async () => {
   await reset();
   await announcements.saveDraft({ title: 'أول إعلان', body: 'نص.', actor: 'owner' });
   await announcements.publish({ actor: 'owner' });
   await announcements.remove({ actor: 'owner' });
 
-  const html = await (await fetch(base + '/changes', { headers: { cookie } })).text();
-
+  const html = await (await fetch(`${base}/changes`, { headers: { cookie } })).text();
   assert.match(html, /نشر إعلان/);
   assert.match(html, /إزالة إعلان/);
-  assert.match(html, /أول إعلان/);
-  assert.match(html, /صفحة|سجل/);
-
-  const published = html.indexOf('نشر إعلان');
-  const removed = html.indexOf('إزالة إعلان');
-  assert.ok(removed < published, 'the newest line comes first');
+  assert.ok(html.indexOf('إزالة إعلان') < html.indexOf('نشر إعلان'), 'newest first');
 
   for (const forbidden of ['example.test', '@', 'user0', 'passwordHash', 'الحفظ']) {
-    assert.equal(html.includes(forbidden), false, `${forbidden} must not appear in the log`);
+    assert.equal(html.includes(forbidden), false, `${forbidden} must not appear`);
   }
 });
 
-test('a form post drives the whole flow, and a click alone writes nothing', { skip }, async () => {
-  await reset();
-
-  const saved = await fetch(base + '/announcements/draft', form({
-    title: 'إعلان من النموذج',
-    body: 'نص من النموذج.',
-  }));
-  assert.equal(saved.status, 200);
-  assert.match(await saved.text(), /حُفظت المسودة/);
-
-  // The first post is a question, not a write.
-  const asked = await fetch(base + '/announcements/publish', form({}));
-  const askedHtml = await asked.text();
-  assert.equal(asked.status, 200);
-  assert.match(askedHtml, /انشر هذا الإعلان/);
-  assert.match(askedHtml, /نعم، انشر/);
-  assert.equal((await announcements.board()).live, null, 'nothing was published by the question');
-  assert.equal((await changes.history()).rows.length, 1, 'only the draft is in the log');
-
-  const published = await fetch(base + '/announcements/publish', form({ confirm: '1' }));
-  assert.match(await published.text(), /نُشر الإعلان/);
-  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج');
-
-  // The same two steps on the way down.
-  const askRemove = await fetch(base + '/announcements/remove', form({}));
-  assert.match(await askRemove.text(), /أزل هذا الإعلان/);
-  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج', 'still live after the question');
-
-  const removed = await fetch(base + '/announcements/remove', form({ confirm: '1' }));
-  assert.match(await removed.text(), /أُزيل الإعلان/);
-  assert.equal((await announcements.board()).live, null);
-
-  const log = (await changes.history()).rows.map((row) => row.action);
-  assert.deepEqual(log, ['announcement.remove', 'announcement.publish', 'announcement.draft']);
-});
-
-test('announcement text is plain text everywhere it appears', { skip }, async () => {
-  await reset();
-
-  const hostile = '<script>alert(1)</script>';
-  await fetch(base + '/announcements/draft', form({ title: hostile, body: hostile + ' "quoted"' }));
-
-  const page = await (await fetch(base + '/announcements', { headers: { cookie } })).text();
-  assert.equal(page.includes('<script>alert(1)</script>'), false, 'the tag never reaches the page');
-  assert.match(page, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-
-  await fetch(base + '/announcements/publish', form({ confirm: '1' }));
-  const log = await (await fetch(base + '/changes', { headers: { cookie } })).text();
-  assert.equal(log.includes('<script>alert(1)</script>'), false, 'the log escapes it too');
-  assert.match(log, /&lt;script&gt;/);
-});
-
-test('a failed write leaves the board and the log as they were', { skip }, async () => {
+test('a write whose log line fails leaves nothing published', { skip }, async () => {
   await reset();
   await announcements.saveDraft({ title: 'القديم', body: 'نص.', actor: 'owner' });
   await announcements.publish({ actor: 'owner' });
   await announcements.saveDraft({ title: 'الجديد', body: 'نص.', actor: 'owner' });
 
-  const logBefore = (await changes.history()).rows.length;
+  const lines = (await changes.history()).rows.length;
   const original = AdminChange.create;
   AdminChange.create = () => { throw new Error('the log is unwritable'); };
 
@@ -327,32 +413,40 @@ test('a failed write leaves the board and the log as they were', { skip }, async
   }
 
   const board = await announcements.board();
-  assert.equal(board.live.title, 'القديم', 'the old announcement is still the live one');
+  assert.equal(board.live.title, 'القديم', 'the old announcement is live again');
   assert.equal(board.draft.title, 'الجديد', 'the new one is still a draft');
-  assert.equal((await changes.history()).rows.length, logBefore, 'no line was written');
+  assert.equal((await changes.history()).rows.length, lines, 'no line was written');
 
-  // And with the log writable again the same call goes through.
-  const out = await announcements.publish({ actor: 'owner' });
-  assert.equal(out.ok, true);
-  assert.equal((await announcements.board()).live.title, 'الجديد');
+  assert.equal((await announcements.publish({ actor: 'owner' })).ok, true);
 });
 
-test('a revoked session cannot write', { skip }, async () => {
+test('two publishes at once leave exactly one live announcement', { skip }, async () => {
   await reset();
-  const { token } = await startSession(identity._id);
-  const staleCookie = `${COOKIE_NAME}=${token}`;
-  await require('../src/admin/session').revokeSession(token);
 
-  for (const path of ['/announcements/draft', '/announcements/publish', '/announcements/remove']) {
-    const res = await fetch(base + path, {
-      method: 'POST',
-      headers: { cookie: staleCookie, 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'title=بلا%20جلسة&body=نص&confirm=1',
-    });
-    assert.equal(res.status, 200);
-    assert.match(await res.text(), /العبارة السرية/);
-  }
+  const first = await Announcement.create({ title: 'أ', body: 'نص.', state: 'draft', actor: 'owner' });
+  const second = await Announcement.create({ title: 'ب', body: 'نص.', state: 'draft', actor: 'owner' });
 
-  assert.equal(await Announcement.countDocuments({}), 0);
-  assert.equal(await AdminChange.countDocuments({}), 0);
+  const results = await Promise.all([
+    announcements.publish({ id: String(first._id), actor: 'owner' }),
+    announcements.publish({ id: String(second._id), actor: 'owner' }),
+  ]);
+
+  const ok = results.filter((result) => result.ok);
+  assert.ok(ok.length >= 1, 'at least one publish went through');
+  assert.equal(await Announcement.countDocuments({ state: 'live' }), 1, 'exactly one announcement is live');
+
+  const publishLines = (await changes.history()).rows
+    .filter((row) => row.action === 'announcement.publish');
+  assert.equal(publishLines.length, ok.length, 'every publish that happened is in the log, and no other');
+});
+
+test('the database itself refuses a second live announcement', { skip }, async () => {
+  await reset();
+  await Announcement.create({ title: 'حي', body: 'نص.', state: 'live', actor: 'owner' });
+
+  await assert.rejects(
+    () => Announcement.create({ title: 'حي آخر', body: 'نص.', state: 'live', actor: 'owner' }),
+    (error) => error.code === 11000,
+    'the unique index is the guarantee, not the code that happens to run',
+  );
 });

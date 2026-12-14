@@ -355,7 +355,7 @@ const dashboardPage = ({
 /* Accounts: a read-only list of name, email and registration date.     */
 /* ------------------------------------------------------------------ */
 
-const accountsPage = ({ base, nonce, rows, page, pages, q, preview = false }) => {
+const accountsPage = ({ base, nonce, rows, page, pages, q, csrf = '', preview = false }) => {
   const rowsHtml = rows.length
     ? rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1.1fr_1.7fr_auto] sm:items-center sm:gap-4">
         <span class="truncate font-medium">${escapeHtml(row.name)}</span>
@@ -373,9 +373,9 @@ const accountsPage = ({ base, nonce, rows, page, pages, q, preview = false }) =>
    */
   const pager = pages > 1
     ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
-        ${page > 1 ? pagerButton(base, q, page - 1, 'الأحدث ‹') : '<span></span>'}
+        ${page > 1 ? pagerButton(base, q, page - 1, 'الأحدث ‹', csrf) : '<span></span>'}
         <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
-        ${page < pages ? pagerButton(base, q, page + 1, 'الأقدم ›') : '<span></span>'}
+        ${page < pages ? pagerButton(base, q, page + 1, 'الأقدم ›', csrf) : '<span></span>'}
       </nav>`
     : '';
 
@@ -388,6 +388,7 @@ const accountsPage = ({ base, nonce, rows, page, pages, q, preview = false }) =>
     body: `
 <h1 class="sr-only">الحسابات</h1>
 <form method="post" action="${escapeHtml(base)}/accounts" class="mb-4 flex flex-col gap-2.5 sm:flex-row">
+  <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
   <label for="q" class="sr-only">بحث بالاسم أو البريد الإلكتروني</label>
   <input id="q" name="q" value="${escapeHtml(q)}" type="search" placeholder="ابحث بالاسم أو البريد الإلكتروني"
     class="h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-text placeholder:text-muted focus:border-line-strong sm:h-11">
@@ -397,6 +398,7 @@ const accountsPage = ({ base, nonce, rows, page, pages, q, preview = false }) =>
 <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
   <p>${q ? `نتائج البحث عن «${escapeHtml(q)}»` : 'أحدث التسجيلات أولًا'}</p>
   ${q ? `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+    <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
     <button type="submit" class="text-sm text-accent hover:underline">إلغاء البحث</button>
   </form>` : '<p>الاسم والبريد وتاريخ التسجيل فقط</p>'}
 </div>
@@ -406,7 +408,8 @@ ${pager}`,
   });
 };
 
-const pagerButton = (base, q, target, label) => `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+const pagerButton = (base, q, target, label, csrf = '') => `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+  <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
   <input type="hidden" name="q" value="${escapeHtml(q || '')}">
   <input type="hidden" name="page" value="${escapeHtml(String(target))}">
   <button type="submit" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">${escapeHtml(label)}</button>
@@ -448,7 +451,7 @@ const stateChip = (state) => {
 };
 
 const announcementsPage = ({
-  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null,
+  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null, csrf = '',
 }) => {
   const title = values ? values.title : (draft ? draft.title : '');
   const body = values ? values.body : (draft ? draft.body : '');
@@ -481,6 +484,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
       ${draft ? stateChip('draft') : '<span class="text-xs text-muted">لم تُحفظ مسودة بعد</span>'}
     </div>
     <form method="post" action="${escapeHtml(base)}/announcements/draft" class="mt-4 grid gap-3">
+      <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
       <label class="flex flex-col gap-1.5 text-sm text-soft">العنوان
         <input name="title" value="${escapeHtml(title)}" maxlength="80" required
           class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text placeholder:text-muted focus:border-line-strong">
@@ -503,7 +507,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     ? bannerPreview({ title: title || 'بلا عنوان', body: body || '…' })
     : '<p class="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">اكتب عنوانًا ونصًا لتراه هنا.</p>'}
     </div>
-    <p class="mt-3 text-xs leading-6 text-muted">هذه معاينة داخل اللوحة. ظهوره للناس داخل التطبيق خطوة لاحقة، وغير مفعّلة الآن.</p>
+    <p class="mt-3 text-xs leading-6 text-muted">هذه معاينة داخل اللوحة فقط. التطبيق العام لا يقرأ الإعلانات بعد، فلا يراه أحد هناك.</p>
     ${draft ? `<form method="post" action="${escapeHtml(base)}/announcements/publish" class="mt-3">
       <input type="hidden" name="id" value="${escapeHtml(String(draft._id))}">
       <button type="submit"
@@ -521,13 +525,14 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     ? `<div class="mt-3">${bannerPreview(live)}</div>
       <div class="mt-3 flex flex-wrap items-center gap-3">
         <form method="post" action="${escapeHtml(base)}/announcements/remove">
+          <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
           <input type="hidden" name="id" value="${escapeHtml(String(live._id))}">
           <button type="submit"
             class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إزالة</button>
         </form>
         <span class="text-xs text-muted">نُشر ${stamp(live.publishedAt)}</span>
       </div>`
-    : '<p class="mt-3 text-sm text-muted">لا يوجد إعلان منشور الآن. التطبيق لا يعرض شيئًا.</p>'}
+    : '<p class="mt-3 text-sm text-muted">لا يوجد إعلان منشور في اللوحة الآن.</p>'}
   <div class="mt-5 border-t border-line pt-4">
     <h3 class="text-sm font-semibold text-muted">آخر ما أُزيل</h3>
     ${archivedList}
@@ -545,7 +550,9 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
  * be replaced, and only the confirm button carries the flag the server acts on.
  * It is a page, not a browser dialog, so it works with scripts off.
  */
-const confirmPage = ({ base, nonce, preview = false, kind, id, announcement, replaces = null }) => {
+const confirmPage = ({
+  base, nonce, preview = false, kind, id, announcement, replaces = null, csrf = '', ticket = '', version = '',
+}) => {
   const publishing = kind === 'publish';
   return shell({
     title: publishing ? 'تأكيد النشر' : 'تأكيد الإزالة',
@@ -558,16 +565,20 @@ const confirmPage = ({ base, nonce, preview = false, kind, id, announcement, rep
 <section class="${card} mx-auto max-w-xl p-6">
   <h2 class="text-lg font-bold">${publishing ? 'انشر هذا الإعلان؟' : 'أزل هذا الإعلان؟'}</h2>
   <p class="mt-1.5 text-sm leading-6 text-muted">${publishing
-    ? 'سيظهر لكل من يفتح التطبيق بعد هذه الخطوة.'
-    : 'سيتوقف عرضه في التطبيق، ويبقى في السجل.'}</p>
+    ? 'سيُسجَّل هذا الإعلان كمنشور في لوحة الإدارة.'
+    : 'سيتوقف تسجيله كمنشور في اللوحة، ويبقى في السجل.'}</p>
+  <p class="mt-1 text-sm leading-6 text-muted">التطبيق العام لا يقرأ الإعلانات بعد، فلن يراه أحد هناك حتى يُربط.</p>
+  ${preview ? '<p class="mt-3 rounded-xl border border-accent/40 bg-raised px-3.5 py-2.5 text-xs leading-6 text-soft">نسخة معاينة محلية: البيانات وهمية، ولا يظهر هذا الإعلان لأي شخص.</p>' : ''}
 
   <div class="mt-4">${bannerPreview(announcement)}</div>
   ${replaces ? `<p class="mt-3 text-sm text-muted">سيُستبدل بالإعلان الحالي «${escapeHtml(replaces)}».</p>` : ''}
 
   <div class="mt-5 flex flex-wrap items-center gap-2.5">
     <form method="post" action="${escapeHtml(base)}/announcements/${publishing ? 'publish' : 'remove'}">
+      <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
       <input type="hidden" name="id" value="${escapeHtml(String(id))}">
-      <input type="hidden" name="confirm" value="1">
+      <input type="hidden" name="ticket" value="${escapeHtml(ticket)}">
+      <input type="hidden" name="version" value="${escapeHtml(version)}">
       <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">${publishing ? 'نعم، انشر' : 'نعم، أزل'}</button>
     </form>
     <a href="${escapeHtml(base)}/announcements" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إلغاء</a>
@@ -575,6 +586,21 @@ const confirmPage = ({ base, nonce, preview = false, kind, id, announcement, rep
 </section>`,
   });
 };
+
+const staleFormPage = ({ base, nonce, preview = false }) => shell({
+  title: 'أعد المحاولة',
+  nonce,
+  base,
+  preview,
+  active: 'announcements',
+  body: `
+<h1 class="sr-only">أعد المحاولة</h1>
+<section class="${card} mx-auto max-w-xl p-6">
+  <h2 class="text-lg font-bold">انتهت صلاحية الصفحة</h2>
+  <p class="mt-2 text-sm leading-6 text-muted">لم يُنفَّذ شيء. أعد تحميل الصفحة وحاول مرة أخرى.</p>
+  <a href="${escapeHtml(base)}/announcements" class="mt-5 inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm text-soft hover:bg-raised hover:text-text">رجوع</a>
+</section>`,
+});
 
 /* ------------------------------------------------------------------ */
 /* The change log: what the owner did, newest first, never edited.      */
@@ -623,5 +649,13 @@ ${pager}`,
 };
 
 module.exports = {
-  loginPage, dashboardPage, accountsPage, announcementsPage, changesPage, confirmPage, escapeHtml, ADMIN_CSS,
+  loginPage,
+  dashboardPage,
+  accountsPage,
+  announcementsPage,
+  changesPage,
+  confirmPage,
+  staleFormPage,
+  escapeHtml,
+  ADMIN_CSS,
 };

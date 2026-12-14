@@ -32,4 +32,14 @@ const announcementSchema = new mongoose.Schema(
   { versionKey: false },
 );
 
+/*
+ * At most one live announcement, enforced by the database rather than by the
+ * code that happens to be running. Two publishes racing each other cannot both
+ * win, whatever order they arrive in and however many processes serve them.
+ */
+announcementSchema.index(
+  { state: 1 },
+  { unique: true, partialFilterExpression: { state: 'live' }, name: 'state_live_unique' },
+);
+
 module.exports = mongoose.models.Announcement || mongoose.model('Announcement', announcementSchema);

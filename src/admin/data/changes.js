@@ -11,15 +11,17 @@ const AdminChange = require('../../models/AdminChange.model');
 const PER_PAGE = 25;
 const MAX_PER_PAGE = 50;
 
-const record = ({ actor, action, targetType = 'announcement', targetId = '', summary = '', detail = '' }) =>
-  AdminChange.create({
-    actor: String(actor || '').slice(0, 64),
-    action,
-    targetType,
-    targetId: String(targetId || '').slice(0, 64),
-    summary: String(summary || '').slice(0, 120),
-    detail: String(detail || '').slice(0, 120),
-  });
+const record = (
+  { actor, action, targetType = 'announcement', targetId = '', summary = '', detail = '' },
+  { session = null } = {},
+) => AdminChange.create([{
+  actor: String(actor || '').slice(0, 64),
+  action,
+  targetType,
+  targetId: String(targetId || '').slice(0, 64),
+  summary: String(summary || '').slice(0, 120),
+  detail: String(detail || '').slice(0, 120),
+}], { session }).then((rows) => rows[0]);
 
 const history = async ({ page = 1, perPage = PER_PAGE } = {}) => {
   const size = Math.min(Math.max(Number(perPage) || PER_PAGE, 1), MAX_PER_PAGE);

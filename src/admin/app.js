@@ -33,16 +33,36 @@ const {
   announcementsPage,
   changesPage,
   confirmPage,
+  staleFormPage,
   ADMIN_CSS,
 } = require('./pages');
 const { overview } = require('./data/overview');
 const { listAccounts } = require('./data/accounts');
 const announcements = require('./data/announcements');
 const changes = require('./data/changes');
+const confirms = require('./data/confirms');
 
 const GENERIC = 'تعذّر الدخول بهذه البيانات.';
 const EXPIRED = 'انتهت المدة. ابدأ من جديد.';
 const lockedMessage = (minutes) => `الباب مقفول مؤقتًا. أعد المحاولة بعد ${minutes} دقيقة.`;
+
+/*
+ * The token every form carries. It is derived from the session, so it cannot be
+ * guessed without it, and it is compared before a route runs. The JSON endpoints
+ * keep their own defences instead: a SameSite=Strict cookie and a same-origin
+ * check, because they answer to fetch rather than to a form.
+ */
+const csrfFor = (sessionToken) => crypto
+  .createHmac('sha256', process.env.ADMIN_SECRET || 'admin-door')
+  .update(`csrf:${sessionToken}`)
+  .digest('base64url')
+  .slice(0, 32);
+
+const sameValue = (a, b) => {
+  const left = Buffer.from(String(a == null ? '' : a));
+  const right = Buffer.from(String(b == null ? '' : b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
 
 const DRAFT_ERRORS = {
   'title-missing': 'العنوان مطلوب.',
@@ -123,6 +143,31 @@ const buildAdminApp = () => {
   app.use(express.json({ limit: '4kb' }));
   app.use(express.urlencoded({ extended: false, limit: '4kb' }));
 
+  app.use(async (req, res, next) => {
+    if (req.method !== 'POST' || req.path.startsWith('/api/')) return next();
+
+    try {
+      const token = readCookie(req.get('cookie'));
+
+      // No session at all: the route below answers with the door, which is a
+      // better answer than a form error and protects nothing less.
+      if (!token) return next();
+      if (sameValue(req.body && req.body._csrf, csrfFor(token))) return next();
+
+      // An expired or revoked session is the same as none.
+      const live = await readSession(token).catch(() => null);
+      if (!live) return next();
+
+      return res.status(403).type('html').send(staleFormPage({
+        base: base(req),
+        nonce: res.locals.nonce,
+        preview,
+      }));
+    } catch (error) {
+      return next(error);
+    }
+  });
+
   const base = (req) => req.baseUrl || '';
   const cookiePath = (req) => (req.baseUrl && req.baseUrl.length ? req.baseUrl : '/');
   const secureCookie = () => process.env.NODE_ENV === 'production';
@@ -200,6 +245,7 @@ const buildAdminApp = () => {
         base: base(req),
         nonce: res.locals.nonce,
         preview,
+        csrf: csrfFor(readCookie(req.get('cookie')) || ''),
         ...listed,
       }));
     } catch (error) {
@@ -244,6 +290,7 @@ const buildAdminApp = () => {
       base: base(req),
       nonce: res.locals.nonce,
       preview,
+      csrf: csrfFor(readCookie(req.get('cookie')) || ''),
       ...board,
       ...extra,
     }));
@@ -293,15 +340,27 @@ const buildAdminApp = () => {
       await withSession(req, res, async (current) => {
         const raw = req.body && req.body.id;
         const id = mongoose.isValidObjectId(raw) ? raw : null;
-        const confirmed = req.body && req.body.confirm === '1';
+        const ticket = (req.body && req.body.ticket) || '';
 
-        if (!confirmed) {
-          const board = await announcements.board();
-          const target = id
-            ? await announcements.board().then((view) => (view.draft && String(view.draft._id) === String(id) ? view.draft : null))
-            : board.draft;
+        const board = await announcements.board();
+        const target = id
+          ? (board.draft && String(board.draft._id) === String(id) ? board.draft : null)
+          : board.draft;
 
-          if (!target) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
+        if (!target) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
+
+        // A confirmation is bound to this exact draft as it stands now: its id
+        // and a fingerprint of the text that was on screen. Change the text and
+        // the old confirmation stops matching.
+        const version = announcements.versionOf(target);
+
+        if (!ticket) {
+          const issued = await confirms.issue({
+            action: 'announcement.publish',
+            targetId: String(target._id),
+            version,
+            actor: current.identity.username,
+          });
 
           return res.type('html').send(confirmPage({
             base: base(req),
@@ -311,16 +370,38 @@ const buildAdminApp = () => {
             id: target._id,
             announcement: target,
             replaces: board.live ? board.live.title : null,
+            csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+            ticket: issued.nonce,
+            version,
           }));
         }
 
-        const out = await announcements.publish({ id, actor: current.identity.username });
-        if (!out.ok) return showAnnouncements(req, res, { error: 'لا توجد مسودة لنشرها.' });
+        const spent = await confirms.consume({
+          nonce: ticket,
+          action: 'announcement.publish',
+          targetId: String(target._id),
+          version,
+        });
+
+        if (!spent) {
+          return showAnnouncements(req, res, {
+            error: 'انتهت صلاحية التأكيد أو تغيّر نص الإعلان. راجع النص وأعد التأكيد.',
+          });
+        }
+
+        const out = await announcements.publish({ id: target._id, actor: current.identity.username });
+        if (!out.ok) {
+          return showAnnouncements(req, res, {
+            error: out.reason === 'conflict'
+              ? 'نُشر إعلان آخر في اللحظة نفسها. أعد تحميل الصفحة وراجع المنشور.'
+              : 'تعذّر النشر. أعد تحميل الصفحة وحاول مرة أخرى.',
+          });
+        }
 
         return showAnnouncements(req, res, {
           notice: out.replaced
-            ? `نُشر الإعلان، واستُبدل بالإعلان السابق «${out.replaced}».`
-            : 'نُشر الإعلان. سيظهر لمن يفتح التطبيق.',
+            ? `سُجِّل الإعلان كمنشور في اللوحة، واستُبدل بالإعلان السابق «${out.replaced}». لا يراه أحد داخل التطبيق بعد.`
+            : 'سُجِّل الإعلان كمنشور في اللوحة. لا يراه أحد داخل التطبيق بعد.',
         });
       });
     } catch (error) {
@@ -333,15 +414,24 @@ const buildAdminApp = () => {
       await withSession(req, res, async (current) => {
         const raw = req.body && req.body.id;
         const id = mongoose.isValidObjectId(raw) ? raw : null;
-        const confirmed = req.body && req.body.confirm === '1';
+        const ticket = (req.body && req.body.ticket) || '';
 
-        if (!confirmed) {
-          const board = await announcements.board();
-          const target = id
-            ? (board.live && String(board.live._id) === String(id) ? board.live : null)
-            : board.live;
+        const board = await announcements.board();
+        const target = id
+          ? (board.live && String(board.live._id) === String(id) ? board.live : null)
+          : board.live;
 
-          if (!target) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+        if (!target) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+
+        const version = announcements.versionOf(target);
+
+        if (!ticket) {
+          const issued = await confirms.issue({
+            action: 'announcement.remove',
+            targetId: String(target._id),
+            version,
+            actor: current.identity.username,
+          });
 
           return res.type('html').send(confirmPage({
             base: base(req),
@@ -350,12 +440,31 @@ const buildAdminApp = () => {
             kind: 'remove',
             id: target._id,
             announcement: target,
+            csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+            ticket: issued.nonce,
+            version,
           }));
         }
 
-        const out = await announcements.remove({ id, actor: current.identity.username });
-        if (!out.ok) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
-        return showAnnouncements(req, res, { notice: 'أُزيل الإعلان. التطبيق لا يعرض شيئًا الآن.' });
+        const spent = await confirms.consume({
+          nonce: ticket,
+          action: 'announcement.remove',
+          targetId: String(target._id),
+          version,
+        });
+
+        if (!spent) {
+          return showAnnouncements(req, res, {
+            error: 'انتهت صلاحية التأكيد أو تغيّر الإعلان. راجع النص وأعد التأكيد.',
+          });
+        }
+
+        const out = await announcements.remove({ id: target._id, actor: current.identity.username });
+        if (!out.ok) {
+          return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+        }
+
+        return showAnnouncements(req, res, { notice: 'أُزيل الإعلان من اللوحة، وبقي في السجل.' });
       });
     } catch (error) {
       next(error);

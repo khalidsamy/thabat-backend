@@ -33,6 +33,21 @@ let mongo;
 let server;
 let base;
 let cookie;
+let csrf = '';
+
+/** The form token, read from the page the same way a browser would carry it. */
+const token = async () => {
+  if (csrf) return csrf;
+  const html = await (await fetch(`${base}/accounts`, { headers: { cookie } })).text();
+  csrf = (html.match(/name="_csrf" value="([^"]+)"/) || [])[1] || '';
+  return csrf;
+};
+
+const postForm = async (body) => fetch(`${base}/accounts`, {
+  method: 'POST',
+  headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams({ ...body, _csrf: await token() }).toString(),
+});
 
 const seedUsers = async () => {
   await User.deleteMany({});
@@ -173,11 +188,7 @@ test('no route here changes an account', { skip }, async () => {
   const before = await User.countDocuments({});
   const namesBefore = (await User.find({}).select('name -_id').lean()).map((row) => row.name).sort();
 
-  const search = await fetch(`${base}/accounts`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'q=user07%40example.test&page=1',
-  });
+  const search = await postForm({ q: 'user07@example.test', page: '1' });
   assert.equal(search.status, 200);
   const searched = await search.text();
   assert.match(searched, /user07@example\.test/);
@@ -199,11 +210,7 @@ test('a nonsense page number lands on a real page', { skip }, async () => {
 });
 
 test('a search term never enters a URL, a log or a cache', { skip }, async () => {
-  const res = await fetch(`${base}/accounts`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'q=user07%40example.test&page=1',
-  });
+  const res = await postForm({ q: 'user07@example.test', page: '1' });
   const html = await res.text();
 
   assert.equal(res.status, 200);
@@ -223,11 +230,7 @@ test('a search term never enters a URL, a log or a cache', { skip }, async () =>
 });
 
 test('paging keeps the term in the body, not in a link', { skip }, async () => {
-  const res = await fetch(`${base}/accounts`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'q=example.test&page=1',
-  });
+  const res = await postForm({ q: 'example.test', page: '1' });
   const html = await res.text();
 
   assert.match(html, /صفحة ١ من ٢/);
@@ -235,11 +238,7 @@ test('paging keeps the term in the body, not in a link', { skip }, async () => {
   assert.match(html, /name="q" value="example.test"/, 'the term rides along in the form body');
   assert.match(html, /name="page" value="2"/);
 
-  const second = await fetch(`${base}/accounts`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: 'q=example.test&page=2',
-  });
+  const second = await postForm({ q: 'example.test', page: '2' });
   assert.match(await second.text(), /صفحة ٢ من ٢/);
 });
 
