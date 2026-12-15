@@ -467,6 +467,7 @@ const accountPage = ({
   base, nonce, preview = false, csrf = '', account, notice = '', error = '', reason = '',
 }) => {
   const suspended = Boolean(account.suspendedAt);
+  const locked = Boolean(account.protected);
 
   return shell({
     title: 'حساب',
@@ -482,7 +483,10 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
 <section class="${card} p-5">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h2 class="text-sm font-semibold text-muted">الحساب</h2>
-    <span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${suspended ? 'border-rose/40 text-rose' : 'border-accent/50 text-accent'}">${suspended ? 'موقوف' : 'نشط'}</span>
+    <span class="flex shrink-0 items-center gap-2">
+      ${locked ? '<span class="whitespace-nowrap rounded-full border border-line-strong px-2.5 py-0.5 text-xs text-muted">محمي</span>' : ''}
+      <span class="whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${suspended ? 'border-rose/40 text-rose' : 'border-accent/50 text-accent'}">${suspended ? 'موقوف' : 'نشط'}</span>
+    </span>
   </div>
   <dl class="mt-3">
     ${line('الاسم', escapeHtml(account.name))}
@@ -500,6 +504,9 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
         <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">إعادة الحساب</button>
       </form>
       <p class="mt-2 text-xs leading-6 text-muted">يعود الحساب كما كان تمامًا: لم يُحذف شيء ولم تتغيّر بياناته. يُسجَّل الإجراء في السجل.</p>`
+    : locked
+    ? `<p class="mt-5 rounded-2xl border border-line bg-ink px-4 py-3 text-sm leading-7 text-soft">هذا حساب محمي: لا يمكن إيقافه من هنا.</p>
+      <p class="mt-2 text-xs leading-6 text-muted">الحماية تشمل حساب صاحب التطبيق وكل من يدخل من باب الإدارة، ولا تعتمد على إعدادات البيئة.</p>`
     : `<form method="post" action="${escapeHtml(base)}/accounts/${escapeHtml(String(account._id))}/suspend" class="mt-5 grid gap-3">
         <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
         <input type="hidden" name="id" value="${escapeHtml(String(account._id))}">

@@ -80,9 +80,16 @@ const findAccount = async (id) => User.findById(id)
 /**
  * Accounts the door refuses to suspend.
  *
- * The admin identities themselves are always here, and the owner can name his own
- * account in ADMIN_PROTECTED_EMAILS. This is the one list the suspension path
- * consults, so a mistake in the page cannot get around it.
+ * Two layers, and the refusal needs only one of them:
+ *   1. every admin identity in the database, read at the moment of the attempt,
+ *      so anything that can sign into the door is refused whatever the
+ *      environment says;
+ *   2. whatever the owner names in ADMIN_PROTECTED_EMAILS, which is where his own
+ *      addresses belong.
+ *
+ * No personal address is written into this file: the repository is public, and
+ * a name in the source would publish it. This is the one list the suspension
+ * path consults, so a mistake in the page cannot get around it.
  */
 const protectedEmails = async () => {
   const named = String(process.env.ADMIN_PROTECTED_EMAILS || '')
@@ -93,15 +100,26 @@ const protectedEmails = async () => {
   const identities = await AdminIdentity.find({}).select('username').lean();
   const usernames = identities
     .map((row) => String(row.username || '').trim().toLowerCase())
-    .filter((value) => value.includes('@'));
+    .filter(Boolean);
 
-  return new Set([...named, ...usernames]);
+  return new Set([...usernames, ...named]);
 };
 
 const isProtected = async (account) => {
   if (!account) return false;
   const emails = await protectedEmails();
   return emails.has(String(account.email || '').toLowerCase());
+};
+
+/**
+ * The account as the page shows it: the same fields, plus whether the door must
+ * refuse to suspend it. The page uses that to say so up front instead of
+ * offering a form that would only be turned down.
+ */
+const findAccountForPage = async (id) => {
+  const account = await findAccount(id);
+  if (!account) return null;
+  return { ...account, protected: await isProtected(account) };
 };
 
 /** A fingerprint of the account as it was shown, so a confirmation cannot drift. */
@@ -187,6 +205,7 @@ const reactivate = async ({ id, actor }) => {
 module.exports = {
   listAccounts,
   findAccount,
+  findAccountForPage,
   suspend,
   reactivate,
   isProtected,

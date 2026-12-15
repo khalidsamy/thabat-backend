@@ -11,6 +11,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { once } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
 const bcrypt = require('bcrypt');
 
 process.env.ADMIN_SECRET = 'test-admin-secret-that-is-long-enough-32';
@@ -405,4 +407,67 @@ test('the log records the new actions and stays append-only', { skip }, async ()
     assert.equal((await fetch(`${base}/signups/pause`, { method, headers: { cookie } })).status, 404);
   }
   assert.equal((await changes.history()).rows.length, before);
+});
+test('the structural guard alone protects an account that can open the door', { skip }, async () => {
+  await seed();
+
+  // A door identity, and the application account it belongs to.
+  await AdminIdentity.create({
+    username: 'keeper@thabat.test',
+    passwordHash: '$2b$12$notarealhashnotarealhashnotarealhashnotarealhashnotareal',
+    totpSecretSealed: 'sealed',
+    recoveryCodes: [],
+  });
+  const keeper = await User.create({
+    name: 'حساب المدير',
+    email: 'keeper@thabat.test',
+    passwordHash: await bcrypt.hash(PASSWORD, 4),
+  });
+  const id = String(keeper._id);
+
+  // The environment names nothing at all.
+  const saved = process.env.ADMIN_PROTECTED_EMAILS;
+  process.env.ADMIN_PROTECTED_EMAILS = '';
+  try {
+    assert.equal((await accounts.protectedEmails()).has('keeper@thabat.test'), true,
+      'read from the database, not from the environment');
+
+    const refused = await post(`/accounts/${id}/suspend`, { id, reason: 'تجربة' });
+    const html = await refused.text();
+    assert.match(html, /حساب محمي/);
+    assert.equal(html.includes('name="ticket"'), false, 'the confirmation is never offered');
+    assert.equal(html.includes('name="reason"'), false, 'no reason is even asked for');
+
+    // And underneath, so no page can get around it.
+    const direct = await accounts.suspend({ id, reason: 'تجربة', actor: 'owner' });
+    assert.equal(direct.ok, false);
+    assert.equal(direct.reason, 'protected');
+
+    assert.equal((await User.findById(id).lean()).suspendedAt, null);
+    assert.equal(await AdminConfirm.countDocuments({}), 0, 'no ticket was ever issued');
+    assert.equal(await AdminChange.countDocuments({}), 0, 'a refusal is not an action');
+  } finally {
+    if (saved === undefined) delete process.env.ADMIN_PROTECTED_EMAILS;
+    else process.env.ADMIN_PROTECTED_EMAILS = saved;
+  }
+});
+
+test('no personal address is written into the tracked tree', { skip }, async () => {
+  const { execFileSync } = require('node:child_process');
+  const root = path.join(__dirname, '..');
+  const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+
+  const offenders = [];
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    // Any free-mail address at all: the fixtures use example.test and thabat.test.
+    const found = text.match(/[a-z0-9._%+-]+@(gmail|googlemail|yahoo|hotmail|outlook|icloud|proton)\.[a-z.]+/gi) || [];
+    for (const address of new Set(found.map((value) => value.toLowerCase()))) {
+      offenders.push(`${file}: ${address}`);
+    }
+  }
+
+  assert.deepEqual(offenders, [], 'a public repository must not carry a personal address');
 });

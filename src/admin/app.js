@@ -285,7 +285,7 @@ const buildAdminApp = () => {
 
   const loadAccount = async (req) => {
     const id = mongoose.isValidObjectId(req.params.id) ? req.params.id : null;
-    return id ? accounts.findAccount(id) : null;
+    return id ? accounts.findAccountForPage(id) : null;
   };
 
   const showAccount = (req, res, account, extra = {}) => {
