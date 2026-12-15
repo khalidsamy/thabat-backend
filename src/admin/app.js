@@ -31,6 +31,7 @@ const {
   dashboardPage,
   accountsPage,
   announcementsPage,
+  suggestionsPage,
   changesPage,
   confirmPage,
   staleFormPage,
@@ -41,6 +42,7 @@ const { listAccounts } = require('./data/accounts');
 const announcements = require('./data/announcements');
 const changes = require('./data/changes');
 const confirms = require('./data/confirms');
+const suggestions = require('./data/suggestions');
 
 const GENERIC = 'تعذّر الدخول بهذه البيانات.';
 const EXPIRED = 'انتهت المدة. ابدأ من جديد.';
@@ -215,6 +217,15 @@ const buildAdminApp = () => {
         recent = { rows: [] };
       }
 
+      // How many suggestions are waiting unread, for the nav. A number about
+      // messages, not about people, and one worth seeing from the door.
+      let unread = 0;
+      try {
+        unread = (await suggestions.counts()).unread;
+      } catch (error) {
+        unread = 0;
+      }
+
       res.type('html').send(dashboardPage({
         base: base(req),
         nonce: res.locals.nonce,
@@ -226,6 +237,7 @@ const buildAdminApp = () => {
         dataError,
         preview,
         recent,
+        unread,
       }));
     } catch (error) {
       next(error);
@@ -452,6 +464,81 @@ const buildAdminApp = () => {
       next(error);
     }
   });
+
+  /* ---------------- suggestions: read, archive, put back ---------------- */
+
+  /*
+   * The view travels in the query string, which is fine here: "held" or
+   * "archived" says nothing about a person, and the text of a suggestion never
+   * does. The accounts page keeps its search term in a body for exactly the
+   * opposite reason.
+   */
+  const showSuggestions = async (req, res, extra = {}, wanted = {}) => {
+    const view = String(wanted.view != null ? wanted.view : (req.query && req.query.view) || 'all');
+    const page = Number(wanted.page != null ? wanted.page : (req.query && req.query.page) || 1) || 1;
+
+    const listed = await suggestions.inbox({ view, page });
+    res.type('html').send(suggestionsPage({
+      base: base(req),
+      nonce: res.locals.nonce,
+      preview,
+      csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+      ...listed,
+      ...extra,
+    }));
+  };
+
+  app.get('/suggestions', async (req, res, next) => {
+    try {
+      await withSession(req, res, () => showSuggestions(req, res, {}));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /*
+   * Three actions on one suggestion, and none of them touches its text. Reading
+   * is a flag; archiving is a shelf with a way back. All three are one click,
+   * because all three are reversible and the message itself is never lost, so a
+   * confirmation step in front of them would only be ceremony.
+   */
+  const act = (work, notice, failure) => async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const out = await work({
+          id: req.body && req.body.id,
+          actor: current.identity.username,
+        });
+
+        return showSuggestions(
+          req,
+          res,
+          out.ok ? { notice } : { error: failure },
+          { view: (req.body && req.body.view) || 'all', page: (req.body && req.body.page) || 1 },
+        );
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  app.post('/suggestions/read', act(
+    ({ id }) => suggestions.markRead({ id }),
+    'تم الاطلاع.',
+    'هذا الاقتراح لم يعد جديدًا. أعد تحميل الصفحة لترى الحالة الحالية.',
+  ));
+
+  app.post('/suggestions/archive', act(
+    ({ id, actor }) => suggestions.archive({ id, actor }),
+    'أُرشف الاقتراح. النص باقٍ في المؤرشفة، وتقدر ترجعه في أي وقت.',
+    'هذا الاقتراح مؤرشف بالفعل. أعد تحميل الصفحة.',
+  ));
+
+  app.post('/suggestions/restore', act(
+    ({ id, actor }) => suggestions.restore({ id, actor }),
+    'رجع الاقتراح إلى الوارد.',
+    'هذا الاقتراح ليس في المؤرشفة. أعد تحميل الصفحة.',
+  ));
 
   /* ---------------- the change log ---------------- */
 
