@@ -14,6 +14,9 @@ const adminConfirmSchema = new mongoose.Schema(
     action: { type: String, required: true },
     targetId: { type: String, required: true },
     version: { type: String, required: true },
+    // The state of the world the owner was shown, such as which announcement was
+    // live at the time. A confirmation cannot be spent against a different one.
+    context: { type: String, default: '' },
     actor: { type: String, required: true },
     issuedAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true },

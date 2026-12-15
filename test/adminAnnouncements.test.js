@@ -59,6 +59,11 @@ const form = async (body) => ({
 
 const ticketFrom = (html) => (html.match(/name="ticket" value="([^"]+)"/) || [])[1];
 
+const versionOfPage = async () => {
+  const html = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  return (html.match(/name="version" value="([^"]*)"/) || [])[1] || '';
+};
+
 test.before(async () => {
   if (skip) return;
   mongo = await MongoMemoryServer.create();
@@ -449,4 +454,42 @@ test('the database itself refuses a second live announcement', { skip }, async (
     (error) => error.code === 11000,
     'the unique index is the guarantee, not the code that happens to run',
   );
+});
+
+test('an edit cannot overwrite a newer edit from another tab', { skip }, async () => {
+  await reset();
+  await fetch(`${base}/announcements/draft`, await form({ title: 'النسخة الأولى', body: 'نص.' }));
+
+  const stale = await versionOfPage();
+  assert.ok(stale, 'the form carries the version it was rendered from');
+
+  // Another tab saves first.
+  await fetch(`${base}/announcements/draft`, await form({ title: 'النسخة الثانية', body: 'نص.' }));
+
+  const res = await fetch(`${base}/announcements/draft`, await form({
+    title: 'النسخة الثالثة', body: 'نص.', version: stale,
+  }));
+  assert.match(await res.text(), /تغيّر النص في نافذة أخرى/);
+  assert.equal((await announcements.board()).draft.title, 'النسخة الثانية', 'the newer edit stands');
+});
+
+test('a confirmation fails closed when another tab publishes first', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'الأول', body: 'نص.', actor: 'owner' });
+  await announcements.publish({ actor: 'owner' });
+  await announcements.saveDraft({ title: 'الثاني', body: 'نص.', actor: 'owner' });
+
+  const page = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  const ticket = ticketFrom(page);
+  assert.ok(ticket);
+
+  // A second tab publishes something else while this confirmation sits open.
+  const other = await Announcement.create({ title: 'الثالث', body: 'نص.', state: 'draft', actor: 'owner' });
+  await announcements.publish({ id: String(other._id), actor: 'owner' });
+  assert.equal((await announcements.board()).live.title, 'الثالث');
+
+  const res = await fetch(`${base}/announcements/publish`, await form({ ticket }));
+  assert.match(await res.text(), /انتهت صلاحية التأكيد/);
+  assert.equal((await announcements.board()).live.title, 'الثالث', 'the other tab stands');
+  assert.equal((await announcements.board()).draft.title, 'الثاني', 'nothing was published from the stale tab');
 });

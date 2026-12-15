@@ -467,7 +467,7 @@ const stateChip = (state) => {
 };
 
 const announcementsPage = ({
-  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null, csrf = '',
+  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null, csrf = '', version = '',
 }) => {
   const title = values ? values.title : (draft ? draft.title : '');
   const body = values ? values.body : (draft ? draft.body : '');
@@ -501,6 +501,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     </div>
     <form method="post" action="${escapeHtml(base)}/announcements/draft" class="mt-4 grid gap-3">
       <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+      <input type="hidden" name="version" value="${escapeHtml(version)}">
       <label class="flex flex-col gap-1.5 text-sm text-soft">العنوان
         <input name="title" value="${escapeHtml(title)}" maxlength="80" required
           class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text placeholder:text-muted focus:border-line-strong">

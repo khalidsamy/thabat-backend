@@ -65,6 +65,7 @@ const sameValue = (a, b) => {
 };
 
 const DRAFT_ERRORS = {
+  conflict: 'تغيّر النص في نافذة أخرى بعد فتح هذه الصفحة. أعد تحميل الصفحة لترى أحدث نسخة.',
   'title-missing': 'العنوان مطلوب.',
   'title-long': 'العنوان أطول من ٨٠ حرفًا.',
   'body-missing': 'النص مطلوب.',
@@ -291,10 +292,16 @@ const buildAdminApp = () => {
       nonce: res.locals.nonce,
       preview,
       csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+      version: board.draft ? announcements.versionOf(board.draft) : '',
       ...board,
       ...extra,
     }));
   };
+
+  /* What the world looked like when the confirmation was shown. */
+  const liveContext = (board) => (board.live
+    ? `${board.live._id}:${announcements.versionOf(board.live)}`
+    : 'none');
 
   app.get('/announcements', async (req, res, next) => {
     try {
@@ -313,12 +320,16 @@ const buildAdminApp = () => {
           title: req.body && req.body.title,
           body: req.body && req.body.body,
           actor: current.identity.username,
+          // Absent on a form that predates the check; then it is not enforced.
+          expectedVersion: typeof (req.body && req.body.version) === 'string'
+            ? req.body.version
+            : null,
         });
 
         if (!out.ok) {
           return showAnnouncements(req, res, {
             error: DRAFT_ERRORS[out.reason] || 'تعذّر حفظ المسودة.',
-            values: { title: out.title, body: out.body },
+            values: out.reason === 'conflict' ? null : { title: out.title, body: out.body },
           });
         }
 
@@ -359,6 +370,7 @@ const buildAdminApp = () => {
             action: 'announcement.publish',
             targetId: String(target._id),
             version,
+            context: liveContext(board),
             actor: current.identity.username,
           });
 
@@ -381,6 +393,9 @@ const buildAdminApp = () => {
           action: 'announcement.publish',
           targetId: String(target._id),
           version,
+          // If another tab published in the meantime, the announcement this one
+          // would replace is not the one the owner was shown, so it fails closed.
+          context: liveContext(board),
         });
 
         if (!spent) {
@@ -430,6 +445,7 @@ const buildAdminApp = () => {
             action: 'announcement.remove',
             targetId: String(target._id),
             version,
+            context: liveContext(board),
             actor: current.identity.username,
           });
 
@@ -451,6 +467,7 @@ const buildAdminApp = () => {
           action: 'announcement.remove',
           targetId: String(target._id),
           version,
+          context: liveContext(board),
         });
 
         if (!spent) {

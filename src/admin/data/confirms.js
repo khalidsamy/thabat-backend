@@ -15,7 +15,7 @@ const TTL_MS = 10 * 60 * 1000;
 
 const hash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex');
 
-const issue = async ({ action, targetId, version, actor, ttlMs = TTL_MS }) => {
+const issue = async ({ action, targetId, version, actor, context = '', ttlMs = TTL_MS }) => {
   const nonce = crypto.randomBytes(32).toString('base64url');
   const now = new Date();
 
@@ -24,6 +24,7 @@ const issue = async ({ action, targetId, version, actor, ttlMs = TTL_MS }) => {
     action,
     targetId: String(targetId),
     version: String(version),
+    context: String(context || ''),
     actor: String(actor || ''),
     issuedAt: now,
     expiresAt: new Date(now.getTime() + ttlMs),
@@ -34,7 +35,7 @@ const issue = async ({ action, targetId, version, actor, ttlMs = TTL_MS }) => {
 };
 
 /** Spend it, or answer null. Only one caller ever gets a document back. */
-const consume = async ({ nonce, action, targetId, version }) => {
+const consume = async ({ nonce, action, targetId, version, context = '' }) => {
   if (!nonce) return null;
 
   return AdminConfirm.findOneAndUpdate(
@@ -43,6 +44,7 @@ const consume = async ({ nonce, action, targetId, version }) => {
       action,
       targetId: String(targetId),
       version: String(version),
+      context: String(context || ''),
       usedAt: null,
       expiresAt: { $gt: new Date() },
     },

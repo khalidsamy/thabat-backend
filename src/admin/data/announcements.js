@@ -83,13 +83,23 @@ const board = async () => {
 };
 
 /** Save the single draft: update the one in hand, or start a new one. */
-const saveDraft = async ({ title, body, actor }) => {
+const saveDraft = async ({ title, body, actor, expectedVersion = null }) => {
   const checked = validate({ title, body });
   if (!checked.ok) return checked;
 
   return runAtomic(async (session) => {
     const now = new Date();
     const existing = await Announcement.findOne({ state: 'draft' }).sort({ updatedAt: -1 }).session(session);
+
+    // The form carries the version of the draft it was rendered from. If the
+    // draft moved on since, this edit would silently overwrite it, so it is
+    // refused and the owner is shown the current text instead.
+    if (expectedVersion !== null) {
+      const current = existing ? versionOf(existing) : '';
+      if (current !== String(expectedVersion)) {
+        return { ok: false, reason: 'conflict', title: checked.title, body: checked.body };
+      }
+    }
 
     const doc = existing || new Announcement({ state: 'draft', actor });
     doc.title = checked.title;
