@@ -33,11 +33,17 @@ const {
   announcementsPage,
   changesPage,
   confirmPage,
+  confirmWritePage,
+  accountPage,
   staleFormPage,
+  escapeHtml,
+  day,
   ADMIN_CSS,
 } = require('./pages');
 const { overview } = require('./data/overview');
-const { listAccounts } = require('./data/accounts');
+const accounts = require('./data/accounts');
+const settings = require('./data/settings');
+const { listAccounts } = accounts;
 const announcements = require('./data/announcements');
 const changes = require('./data/changes');
 const confirms = require('./data/confirms');
@@ -183,50 +189,55 @@ const buildAdminApp = () => {
     return { session, identity };
   };
 
+  const renderDashboard = async (req, res, current, extra = {}) => {
+    // Health is a convenience, never a way in: if it cannot be read, the door
+    // still opens and the page says it is not ready.
+    let data = null;
+    let dataError = false;
+    try {
+      data = await overview();
+    } catch (error) {
+      dataError = true;
+      console.error('[ADMIN] overview failed:', error.message);
+    }
+
+    // The newest signups are read through the same three-field projection the
+    // accounts page uses, so nothing else about a person reaches this page.
+    let recent = { rows: [] };
+    try {
+      const listed = await listAccounts({ page: 1, perPage: 5 });
+      recent = { rows: listed.rows };
+    } catch (error) {
+      recent = { rows: [] };
+    }
+
+    let signups = null;
+    try {
+      signups = await settings.read();
+    } catch (error) {
+      signups = null;
+    }
+
+    res.type('html').send(dashboardPage({
+      base: base(req),
+      nonce: res.locals.nonce,
+      username: current.identity.username,
+      sessionEndsAt: current.session.expiresAt,
+      lastLoginAt: current.identity.lastLoginAt,
+      recoveryCodesLeft: (current.identity.recoveryCodes || []).filter((entry) => !entry.usedAt).length,
+      data,
+      dataError,
+      preview,
+      csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+      signups,
+      recent,
+      ...extra,
+    }));
+  };
+
   app.get('/', async (req, res, next) => {
     try {
-      const current = await currentSession(req);
-
-      if (!current) {
-        res.type('html').send(loginPage({ base: base(req), nonce: res.locals.nonce }));
-        return;
-      }
-
-      // Health is a convenience, never a way in: if it cannot be read, the door
-      // still opens and the page says it is not ready.
-      let data = null;
-      let dataError = false;
-      try {
-        data = await overview();
-      } catch (error) {
-        dataError = true;
-        console.error('[ADMIN] overview failed:', error.message);
-      }
-
-      // The newest signups are read through the same three-field projection the
-      // accounts page uses, so nothing else about a person reaches this page.
-      let recent = { rows: [], total: 0 };
-      try {
-        const listed = await listAccounts({ page: 1, perPage: 5 });
-        // The rows only. A count of accounts is still a number about people,
-        // and this page does not carry numbers about people.
-        recent = { rows: listed.rows };
-      } catch (error) {
-        recent = { rows: [] };
-      }
-
-      res.type('html').send(dashboardPage({
-        base: base(req),
-        nonce: res.locals.nonce,
-        username: current.identity.username,
-        sessionEndsAt: current.session.expiresAt,
-        lastLoginAt: current.identity.lastLoginAt,
-        recoveryCodesLeft: (current.identity.recoveryCodes || []).filter((entry) => !entry.usedAt).length,
-        data,
-        dataError,
-        preview,
-        recent,
-      }));
+      await withSession(req, res, (current) => renderDashboard(req, res, current, {}));
     } catch (error) {
       next(error);
     }
@@ -267,8 +278,239 @@ const buildAdminApp = () => {
 
   app.post('/accounts', (req, res, next) => showAccounts(req, res, next, {
     q: (req.body && req.body.q) || '',
+    from: (req.body && req.body.from) || '',
+    to: (req.body && req.body.to) || '',
     page: Number((req.body && req.body.page) || 1) || 1,
   }));
+
+  const loadAccount = async (req) => {
+    const id = mongoose.isValidObjectId(req.params.id) ? req.params.id : null;
+    return id ? accounts.findAccount(id) : null;
+  };
+
+  const showAccount = (req, res, account, extra = {}) => {
+    if (!account) {
+      res.status(404).type('html').send(staleFormPage({
+        base: base(req), nonce: res.locals.nonce, preview,
+      }));
+      return;
+    }
+
+    res.type('html').send(accountPage({
+      base: base(req),
+      nonce: res.locals.nonce,
+      preview,
+      csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+      account,
+      ...extra,
+    }));
+  };
+
+  app.get('/accounts/:id', async (req, res, next) => {
+    try {
+      await withSession(req, res, async () => showAccount(req, res, await loadAccount(req)));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  const SUSPEND_ERRORS = {
+    protected: 'هذا حساب محمي: لا يمكن إيقافه من هنا.',
+    already: 'هذا الحساب موقوف بالفعل.',
+    'reason-missing': 'سبب الإيقاف مطلوب.',
+    'reason-long': 'السبب أطول من ٢٠٠ حرف.',
+    missing: 'هذا الحساب لم يعد موجودًا.',
+    'not-suspended': 'هذا الحساب ليس موقوفًا.',
+  };
+
+  /*
+   * Suspending is a write against a person, so it is two steps: the page shows
+   * exactly which account and which reason, and only the confirm button carries
+   * the ticket. A protected account is refused before the page is even offered.
+   */
+  app.post('/accounts/:id/suspend', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const account = await loadAccount(req);
+        if (!account) return showAccount(req, res, null);
+
+        if (await accounts.isProtected(account)) {
+          return showAccount(req, res, account, { error: SUSPEND_ERRORS.protected });
+        }
+
+        const version = accounts.versionOf(account);
+        const ticket = (req.body && req.body.ticket) || '';
+        const reason = String((req.body && req.body.reason) || '').trim();
+
+        if (!ticket) {
+          if (!reason) return showAccount(req, res, account, { error: SUSPEND_ERRORS['reason-missing'], reason });
+          if (reason.length > accounts.REASON_MAX) {
+            return showAccount(req, res, account, { error: SUSPEND_ERRORS['reason-long'], reason });
+          }
+
+          const issued = await confirms.issue({
+            action: 'account.suspend',
+            targetId: String(account._id),
+            version,
+            actor: current.identity.username,
+          });
+
+          return res.type('html').send(confirmWritePage({
+            base: base(req),
+            nonce: res.locals.nonce,
+            preview,
+            csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+            ticket: issued.nonce,
+            actionPath: `/accounts/${account._id}/suspend`,
+            fields: { id: String(account._id), reason },
+            active: 'accounts',
+            title: 'تأكيد الإيقاف',
+            question: 'أوقف هذا الحساب؟',
+            lead: 'سيمنع الدخول فورًا، وتنتهي جلساته المفتوحة، ويبقى الحساب وبياناته كما هي.',
+            subjectHtml: `<div class="rounded-2xl border border-line bg-ink p-4">
+              <p class="text-xs text-muted">الحساب</p>
+              <p class="mt-2 text-base font-semibold">${escapeHtml(account.name)}</p>
+              <p class="mt-1 text-sm text-muted" dir="ltr">${escapeHtml(account.email)}</p>
+              <p class="mt-1 text-xs text-muted">سُجّل ${day(account.createdAt)}</p>
+              <p class="mt-3 text-xs text-muted">السبب</p>
+              <p class="mt-1 text-sm leading-6 text-soft">${escapeHtml(reason)}</p>
+            </div>`,
+            note: 'يمكن إعادة الحساب في أي وقت، ويُسجَّل الإجراءان في السجل.',
+            confirmLabel: 'نعم، أوقفه',
+            backHref: `/accounts/${account._id}`,
+          }));
+        }
+
+        const spent = await confirms.consume({
+          nonce: ticket,
+          action: 'account.suspend',
+          targetId: String(account._id),
+          version,
+        });
+
+        if (!spent) {
+          return showAccount(req, res, account, {
+            error: 'انتهت صلاحية التأكيد أو تغيّر الحساب. راجعه وأعد المحاولة.',
+          });
+        }
+
+        const out = await accounts.suspend({ id: String(account._id), reason, actor: current.identity.username });
+        if (!out.ok) {
+          return showAccount(req, res, account, { error: SUSPEND_ERRORS[out.reason] || 'تعذّر الإيقاف.' });
+        }
+
+        return showAccount(req, res, await loadAccount(req), {
+          notice: 'أُوقف الحساب. لا يستطيع الدخول الآن، وبياناته كما هي.',
+        });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /* Giving the account back is restorative, so it is one explicit step. */
+  app.post('/accounts/:id/reactivate', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const account = await loadAccount(req);
+        if (!account) return showAccount(req, res, null);
+
+        const out = await accounts.reactivate({ id: String(account._id), actor: current.identity.username });
+        if (!out.ok) {
+          return showAccount(req, res, account, { error: SUSPEND_ERRORS[out.reason] || 'تعذّرت الإعادة.' });
+        }
+
+        return showAccount(req, res, await loadAccount(req), { notice: 'أُعيد الحساب. يستطيع الدخول من جديد.' });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  /* ---------------- new signups: pause and resume ---------------- */
+
+  const signupsVersion = (state) => (state.signupsPaused
+    ? `paused:${new Date(state.signupsPausedAt || 0).toISOString()}`
+    : 'open');
+
+  app.post('/signups/pause', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const state = await settings.read();
+        const version = signupsVersion(state);
+        const ticket = (req.body && req.body.ticket) || '';
+        const reason = String((req.body && req.body.reason) || '').trim();
+
+        if (!ticket) {
+          if (!reason) return renderDashboard(req, res, current, { error: 'سبب إيقاف التسجيل مطلوب.' });
+          if (reason.length > settings.LIMITS.reason) {
+            return renderDashboard(req, res, current, { error: 'السبب أطول من ٢٠٠ حرف.' });
+          }
+          if (state.signupsPaused) return renderDashboard(req, res, current, { error: 'التسجيل متوقف بالفعل.' });
+
+          const issued = await confirms.issue({
+            action: 'signups.pause',
+            targetId: settings.KEY,
+            version,
+            actor: current.identity.username,
+          });
+
+          return res.type('html').send(confirmWritePage({
+            base: base(req),
+            nonce: res.locals.nonce,
+            preview,
+            csrf: csrfFor(readCookie(req.get('cookie')) || ''),
+            ticket: issued.nonce,
+            actionPath: '/signups/pause',
+            fields: { reason },
+            active: 'overview',
+            title: 'تأكيد إيقاف التسجيل',
+            question: 'أوقف التسجيل الجديد؟',
+            lead: 'لن يُنشأ حساب جديد حتى تفتحه. من له حساب يستطيع الدخول كما هو.',
+            subjectHtml: `<div class="rounded-2xl border border-line bg-ink p-4">
+              <p class="text-xs text-muted">السبب</p>
+              <p class="mt-1 text-sm leading-6 text-soft">${escapeHtml(reason)}</p>
+            </div>`,
+            note: 'من يحاول التسجيل الآن يرى رسالة أن التسجيل متوقف، ويُسجَّل الإجراءان في السجل.',
+            confirmLabel: 'نعم، أوقفه',
+            backHref: '/',
+          }));
+        }
+
+        const spent = await confirms.consume({
+          nonce: ticket,
+          action: 'signups.pause',
+          targetId: settings.KEY,
+          version,
+        });
+
+        if (!spent) {
+          return renderDashboard(req, res, current, {
+            error: 'انتهت صلاحية التأكيد أو تغيّرت الحالة. أعد المحاولة.',
+          });
+        }
+
+        const out = await settings.pause({ reason, actor: current.identity.username });
+        if (!out.ok) return renderDashboard(req, res, current, { error: 'تعذّر إيقاف التسجيل.' });
+
+        return renderDashboard(req, res, current, { notice: 'أُوقف التسجيل. لا يُنشأ حساب جديد الآن.' });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/signups/resume', async (req, res, next) => {
+    try {
+      await withSession(req, res, async (current) => {
+        const out = await settings.resume({ actor: current.identity.username });
+        if (!out.ok) return renderDashboard(req, res, current, { error: 'التسجيل مفتوح بالفعل.' });
+        return renderDashboard(req, res, current, { notice: 'فُتح التسجيل من جديد.' });
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // The compiled stylesheet, with its licence notice, as its own response.
   app.get('/assets/admin.css', (req, res) => {

@@ -43,7 +43,7 @@ exports.protect = async (req, res, next) => {
   }
 
   try {
-    const account = await User.findById(decoded.userId).select('tokenVersion').lean();
+    const account = await User.findById(decoded.userId).select('tokenVersion suspendedAt').lean();
 
     if (!account) {
       return res.status(401).json({
@@ -56,6 +56,15 @@ exports.protect = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Your session has ended. Please log in again.',
+      });
+    }
+
+    // Suspension also bumps tokenVersion, so this is the second lock on the same
+    // door: a session that survived the bump still does not get through.
+    if (account.suspendedAt) {
+      return res.status(403).json({
+        success: false,
+        message: 'هذا الحساب موقوف مؤقتًا.',
       });
     }
 

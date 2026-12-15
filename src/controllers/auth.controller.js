@@ -1,4 +1,6 @@
 const bcrypt = require('bcrypt');
+
+const adminSettings = require('../admin/data/settings');
 const crypto = require('crypto');
 const User = require('../models/User.model');
 const PasswordReset = require('../models/PasswordReset.model');
@@ -48,6 +50,15 @@ exports.register = async (req, res, next) => {
     return res.status(400).json({
       success: false,
       message: 'Password must be at least 6 characters long',
+    });
+  }
+
+  // New signups can be paused from the door. The check sits before anything is
+  // looked up, so a paused door says the same thing whatever email is offered.
+  if (await adminSettings.isPaused()) {
+    return res.status(503).json({
+      success: false,
+      message: 'التسجيل متوقف مؤقتًا الآن. أعد المحاولة لاحقًا.',
     });
   }
 
@@ -112,6 +123,15 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: 'Invalid credentials',
+      });
+    }
+
+    // Suspension is checked after the password, so it tells the account holder
+    // and nobody else. The reason stays inside the door.
+    if (user.suspendedAt) {
+      return res.status(403).json({
+        success: false,
+        message: 'هذا الحساب موقوف مؤقتًا.',
       });
     }
 

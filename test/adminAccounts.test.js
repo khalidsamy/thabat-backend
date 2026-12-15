@@ -94,7 +94,9 @@ test('the read returns three fields and nothing else', { skip }, async () => {
   assert.equal(listed.total, 55);
   assert.equal(listed.rows.length, 50);
   for (const row of listed.rows) {
-    assert.deepEqual(Object.keys(row).sort(), ['createdAt', 'email', 'name']);
+    // The id is what a row acts on, and the suspension state is what the owner
+    // set there himself; nothing else about a person is fetched.
+    assert.deepEqual(Object.keys(row).sort(), ['_id', 'createdAt', 'email', 'name', 'suspendedAt']);
   }
   assert.equal(JSON.stringify(listed).includes('passwordHash'), false);
   assert.equal(JSON.stringify(listed).includes('$2b$'), false);

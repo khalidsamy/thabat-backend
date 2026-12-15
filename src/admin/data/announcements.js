@@ -18,37 +18,9 @@ const mongoose = require('mongoose');
 const Announcement = require('../../models/Announcement.model');
 const { record } = require('./changes');
 const { dayIn, isDay } = require('./clock');
+const { runAtomic, supportsTransactions } = require('./atomic');
 
 const LIMITS = { title: 80, body: 400 };
-
-let transactionSupport = null;
-
-/** Whether this database can commit several documents together. Asked once. */
-const supportsTransactions = async () => {
-  if (transactionSupport !== null) return transactionSupport;
-  try {
-    const info = await mongoose.connection.db.admin().command({ hello: 1 });
-    transactionSupport = Boolean(info.setName || info.msg === 'isdbgrid');
-  } catch (error) {
-    transactionSupport = false;
-  }
-  return transactionSupport;
-};
-
-const runAtomic = async (work) => {
-  if (!(await supportsTransactions())) return work(null);
-
-  const session = await mongoose.startSession();
-  try {
-    let result;
-    await session.withTransaction(async () => {
-      result = await work(session);
-    }, { readPreference: 'primary', writeConcern: { w: 'majority' } });
-    return result;
-  } finally {
-    await session.endSession();
-  }
-};
 
 /** A fingerprint of the exact text the owner was shown, so a confirmation cannot drift. */
 const versionOf = (doc) => crypto
@@ -190,7 +162,7 @@ const publish = async ({ id, actor }) => {
       claimed = await Announcement.findOneAndUpdate(
         { _id: target._id, state: 'draft' },
         { $set: { state: 'live', publishedAt: now, updatedAt: now, actor } },
-        { new: true, session },
+        { returnDocument: 'after', session },
       );
     } catch (error) {
       // The unique index refused a second live announcement. On a standalone
@@ -257,7 +229,7 @@ const remove = async ({ id, actor }) => {
     const archived = await Announcement.findOneAndUpdate(
       { _id: target._id, state: 'live' },
       { $set: { state: 'archived', archivedAt: now, updatedAt: now, actor } },
-      { new: true, session },
+      { returnDocument: 'after', session },
     );
 
     if (!archived) return { ok: false, reason: 'stale' };

@@ -259,6 +259,10 @@ const dashboardPage = ({
   data,
   dataError,
   preview = false,
+  csrf = '',
+  signups = null,
+  notice = '',
+  error = '',
   recent = { rows: [] },
 }) => {
   const health = data && data.health ? data.health : null;
@@ -280,6 +284,8 @@ const dashboardPage = ({
     active: 'overview',
     body: `
 <h1 class="sr-only">نظرة عامة</h1>
+${noticeBar(notice)}
+${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 text-sm text-rose" role="alert">${escapeHtml(error)}</p>` : ''}
 <div class="grid gap-4">
   <section class="${card} p-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -303,6 +309,31 @@ const dashboardPage = ({
       ${line('إصدار Node', escapeHtml(health.nodeVersion))}
       ${line('آخر فحص', data && data.checkedAt ? stamp(data.checkedAt) : '—')}
     </dl>` : ''}
+  </section>
+
+  <section class="${card} p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 class="text-sm font-semibold text-muted">التسجيل</h2>
+      <span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${signups && signups.signupsPaused ? 'border-rose/40 text-rose' : 'border-accent/50 text-accent'}">${signups && signups.signupsPaused ? 'متوقف' : 'مفتوح'}</span>
+    </div>
+    ${signups && signups.signupsPaused
+    ? `<p class="mt-2 text-sm text-soft">${escapeHtml(signups.signupsPausedReason)}</p>
+      <p class="mt-1 text-xs text-muted">أُوقف ${stamp(signups.signupsPausedAt)}</p>
+      <form method="post" action="${escapeHtml(base)}/signups/resume" class="mt-3">
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+        <button type="submit" class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">فتح التسجيل</button>
+      </form>
+      <p class="mt-2 text-xs leading-6 text-muted">من يحاول التسجيل الآن يرى رسالة أن التسجيل متوقف، ولا يُنشأ له حساب.</p>`
+    : `<p class="mt-2 text-sm text-muted">الحسابات الجديدة تُفتح الآن.</p>
+      <form method="post" action="${escapeHtml(base)}/signups/pause" class="mt-3 grid gap-2.5">
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+        <label class="flex flex-col gap-1.5 text-sm text-soft">سبب الإيقاف
+          <textarea name="reason" rows="2" maxlength="200" required
+            class="w-full rounded-xl border border-line bg-ink px-3.5 py-3 text-base leading-7 text-text placeholder:text-muted focus:border-line-strong"></textarea>
+        </label>
+        <div><button type="submit" class="h-11 rounded-xl border border-rose/50 px-5 text-sm font-semibold text-rose transition-colors hover:bg-raised">إيقاف التسجيل</button></div>
+      </form>
+      <p class="mt-2 text-xs leading-6 text-muted">الإيقاف يمنع إنشاء حسابات جديدة فقط، ولا يمنع من له حساب من الدخول.</p>`}
   </section>
 
   <section class="${card} overflow-hidden">
@@ -365,27 +396,26 @@ const dashboardPage = ({
 /* Accounts: a read-only list of name, email and registration date.     */
 /* ------------------------------------------------------------------ */
 
-const accountsPage = ({ base, nonce, rows, page, pages, q, csrf = '', preview = false }) => {
+const accountsPage = ({
+  base, nonce, rows, page, pages, q = '', from = '', to = '', csrf = '', preview = false,
+}) => {
   const rowsHtml = rows.length
-    ? rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1.1fr_1.7fr_auto] sm:items-center sm:gap-4">
-        <span class="truncate font-medium">${escapeHtml(row.name)}</span>
+    ? rows.map((row) => `<li class="grid grid-cols-1 gap-0.5 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1.1fr_1.7fr_auto_auto] sm:items-center sm:gap-4">
+        <a href="${escapeHtml(base)}/accounts/${escapeHtml(String(row._id))}" class="truncate font-medium hover:text-accent">${escapeHtml(row.name)}</a>
         <span dir="ltr" class="truncate text-sm text-muted text-right">${escapeHtml(row.email)}</span>
         <span class="text-sm text-muted sm:justify-self-end">${day(row.createdAt)}</span>
+        <span class="sm:justify-self-end">${row.suspendedAt ? '<span class="whitespace-nowrap rounded-full border border-rose/40 px-2.5 py-0.5 text-xs text-rose">موقوف</span>' : ''}</span>
       </li>`).join('')
-    : `<li class="px-4 py-14 text-center text-sm text-muted">${q ? 'لا توجد حسابات مطابقة لهذا البحث.' : 'لا توجد حسابات بعد.'}</li>`;
+    : `<li class="px-4 py-14 text-center text-sm text-muted">${q || from || to ? 'لا توجد حسابات مطابقة لهذه التصفية.' : 'لا توجد حسابات بعد.'}</li>`;
 
-  /*
-   * Every form here posts. A search term is a name or an email, and a URL is
-   * copied, cached, kept in history and written to logs by things nobody here
-   * controls; a term in a query string would leak exactly the data this page
-   * exists to keep quiet. So the term travels in the request body, the answer
-   * comes back as a rendered page, and no redirect ever carries it.
-   */
+  const fields = { q, from, to };
+  const filtered = Boolean(q || from || to);
+
   const pager = pages > 1
     ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
-        ${page > 1 ? pagerButton(base, q, page - 1, 'الأحدث ‹', csrf) : '<span></span>'}
+        ${page > 1 ? pagerButton(base, '/accounts', fields, page - 1, 'الأحدث ‹', csrf) : '<span></span>'}
         <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
-        ${page < pages ? pagerButton(base, q, page + 1, 'الأقدم ›', csrf) : '<span></span>'}
+        ${page < pages ? pagerButton(base, '/accounts', fields, page + 1, 'الأقدم ›', csrf) : '<span></span>'}
       </nav>`
     : '';
 
@@ -397,19 +427,30 @@ const accountsPage = ({ base, nonce, rows, page, pages, q, csrf = '', preview = 
     active: 'accounts',
     body: `
 <h1 class="sr-only">الحسابات</h1>
-<form method="post" action="${escapeHtml(base)}/accounts" class="mb-4 flex flex-col gap-2.5 sm:flex-row">
+<form method="post" action="${escapeHtml(base)}/accounts" class="mb-4 grid gap-2.5 sm:grid-cols-[1.6fr_auto_auto_auto] sm:items-end">
   <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
-  <label for="q" class="sr-only">بحث بالاسم أو البريد الإلكتروني</label>
-  <input id="q" name="q" value="${escapeHtml(q)}" type="search" placeholder="ابحث بالاسم أو البريد الإلكتروني"
-    class="h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-text placeholder:text-muted focus:border-line-strong sm:h-11">
-  <button type="submit" class="h-12 rounded-xl bg-accentink px-6 text-sm font-semibold text-text transition-colors hover:brightness-110 sm:h-11">بحث</button>
+  <label class="flex flex-col gap-1.5 text-sm text-soft">الاسم أو البريد الإلكتروني
+    <input id="q" name="q" value="${escapeHtml(q)}" type="search" placeholder="ابحث بالاسم أو البريد"
+      class="h-12 w-full rounded-xl border border-line bg-surface px-4 text-base text-text placeholder:text-muted focus:border-line-strong sm:h-11">
+  </label>
+  <label class="flex flex-col gap-1.5 text-sm text-soft">من تاريخ
+    <input name="from" type="date" value="${escapeHtml(from)}"
+      class="h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-base text-text focus:border-line-strong sm:h-11 sm:w-44">
+  </label>
+  <label class="flex flex-col gap-1.5 text-sm text-soft">إلى تاريخ
+    <input name="to" type="date" value="${escapeHtml(to)}"
+      class="h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-base text-text focus:border-line-strong sm:h-11 sm:w-44">
+  </label>
+  <button type="submit" class="h-12 rounded-xl bg-accentink px-6 text-sm font-semibold text-text transition-colors hover:brightness-110 sm:h-11">تصفية</button>
 </form>
 
 <div class="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
-  <p>${q ? `نتائج البحث عن «${escapeHtml(q)}»` : 'أحدث التسجيلات أولًا'}</p>
-  ${q ? `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+  <p>${filtered
+    ? `نتائج التصفية${q ? ` عن «${escapeHtml(q)}»` : ''}${from ? ` من ${dayOf(from)}` : ''}${to ? ` إلى ${dayOf(to)}` : ''}`
+    : 'أحدث التسجيلات أولًا'}</p>
+  ${filtered ? `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
     <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
-    <button type="submit" class="text-sm text-accent hover:underline">إلغاء البحث</button>
+    <button type="submit" class="text-sm text-accent hover:underline">إلغاء التصفية</button>
   </form>` : '<p>الاسم والبريد وتاريخ التسجيل فقط</p>'}
 </div>
 
@@ -418,23 +459,73 @@ ${pager}`,
   });
 };
 
-const pagerButton = (base, q, target, label, csrf = '') => `<form method="post" action="${escapeHtml(base)}/accounts" class="contents">
+/* ------------------------------------------------------------------ */
+/* One account: the same three fields, its state, and the two actions.  */
+/* ------------------------------------------------------------------ */
+
+const accountPage = ({
+  base, nonce, preview = false, csrf = '', account, notice = '', error = '', reason = '',
+}) => {
+  const suspended = Boolean(account.suspendedAt);
+
+  return shell({
+    title: 'حساب',
+    nonce,
+    base,
+    preview,
+    active: 'accounts',
+    body: `
+<h1 class="sr-only">حساب</h1>
+${noticeBar(notice)}
+${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 text-sm text-rose" role="alert">${escapeHtml(error)}</p>` : ''}
+
+<section class="${card} p-5">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h2 class="text-sm font-semibold text-muted">الحساب</h2>
+    <span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${suspended ? 'border-rose/40 text-rose' : 'border-accent/50 text-accent'}">${suspended ? 'موقوف' : 'نشط'}</span>
+  </div>
+  <dl class="mt-3">
+    ${line('الاسم', escapeHtml(account.name))}
+    ${line('البريد الإلكتروني', `<span dir="ltr">${escapeHtml(account.email)}</span>`)}
+    ${line('تاريخ التسجيل', day(account.createdAt))}
+    ${suspended ? line('أُوقف في', stamp(account.suspendedAt)) : ''}
+    ${suspended && account.suspensionReason ? line('سبب الإيقاف', escapeHtml(account.suspensionReason)) : ''}
+    ${suspended && account.suspendedBy ? line('أوقفه', escapeHtml(account.suspendedBy)) : ''}
+  </dl>
+
+  ${suspended
+    ? `<form method="post" action="${escapeHtml(base)}/accounts/${escapeHtml(String(account._id))}/reactivate" class="mt-5">
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+        <input type="hidden" name="id" value="${escapeHtml(String(account._id))}">
+        <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">إعادة الحساب</button>
+      </form>
+      <p class="mt-2 text-xs leading-6 text-muted">يعود الحساب كما كان تمامًا: لم يُحذف شيء ولم تتغيّر بياناته. يُسجَّل الإجراء في السجل.</p>`
+    : `<form method="post" action="${escapeHtml(base)}/accounts/${escapeHtml(String(account._id))}/suspend" class="mt-5 grid gap-3">
+        <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+        <input type="hidden" name="id" value="${escapeHtml(String(account._id))}">
+        <label class="flex flex-col gap-1.5 text-sm text-soft">سبب الإيقاف
+          <textarea name="reason" rows="3" maxlength="200" required
+            class="w-full rounded-xl border border-line bg-ink px-3.5 py-3 text-base leading-7 text-text placeholder:text-muted focus:border-line-strong">${escapeHtml(reason)}</textarea>
+          <span class="text-xs leading-6 text-muted">مطلوب، ويُحفظ في السجل. لا يراه صاحب الحساب.</span>
+        </label>
+        <div>
+          <button type="submit" class="h-11 rounded-xl border border-rose/50 px-5 text-sm font-semibold text-rose transition-colors hover:bg-raised">إيقاف الحساب</button>
+        </div>
+      </form>
+      <p class="mt-3 text-xs leading-6 text-muted">الإيقاف يمنع الدخول فورًا وينهي الجلسات المفتوحة، ولا يحذف الحساب ولا يمسّ بيانات الحفظ. قابل للعكس.</p>`}
+</section>
+
+<a href="${escapeHtml(base)}/accounts" class="mt-4 inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">رجوع إلى الحسابات</a>`,
+  });
+};
+
+const pagerButton = (base, path, fields, target, label, csrf = '') => `<form method="post" action="${escapeHtml(base)}${escapeHtml(path)}" class="contents">
   <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
-  <input type="hidden" name="q" value="${escapeHtml(q || '')}">
-  <input type="hidden" name="page" value="${escapeHtml(String(target))}">
+  ${Object.entries({ ...fields, page: target })
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(String(value == null ? '' : value))}">`)
+    .join('')}
   <button type="submit" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">${escapeHtml(label)}</button>
 </form>`;
-
-
-/* ------------------------------------------------------------------ */
-/* Announcements: write one, see how it looks, publish or take it down. */
-/* ------------------------------------------------------------------ */
-
-const ANNOUNCEMENT_LABEL = {
-  'announcement.draft': 'مسودة محفوظة',
-  'announcement.publish': 'نشر إعلان',
-  'announcement.remove': 'إزالة إعلان',
-};
 
 const noticeBar = (notice) => (notice
   ? `<p class="mb-4 rounded-2xl border border-accent/40 bg-raised px-4 py-3 text-sm text-soft" role="status">${escapeHtml(notice)}</p>`
@@ -450,6 +541,17 @@ const bannerPreview = (announcement) => `<div class="rounded-2xl border border-a
   </div>
 </div>`;
 
+const stateChip = (state) => {
+  const map = {
+    draft: ['مسودة', 'border-line text-muted'],
+    live: ['منشور', 'border-accent/50 text-accent'],
+    over: ['انتهى', 'border-line text-soft'],
+    archived: ['مؤرشف', 'border-line text-muted'],
+  };
+  const [label, tone] = map[state] || map.draft;
+  return `<span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${tone}">${label}</span>`;
+};
+
 /*
  * The announcement itself, as content rather than as a notification.
  *
@@ -464,20 +566,19 @@ const announcementBlock = (announcement, label) => `<div class="rounded-2xl bord
   <p class="mt-2 text-base font-semibold leading-7">${escapeHtml(announcement.title)}</p>
   <p class="mt-1.5 text-sm leading-7 text-soft">${escapeHtml(announcement.body)}</p>
   <p class="mt-2 text-xs text-muted">${announcement.expiresOn
-    ? `ينتهي في ${dayOf(announcement.expiresOn)}`
-    : 'بلا تاريخ انتهاء.'}</p>
+  ? `ينتهي في ${dayOf(announcement.expiresOn)}`
+  : 'بلا تاريخ انتهاء.'}</p>
   <p class="mt-1 text-xs text-muted">آخر تعديل في هذا النص: ${stamp(announcement.updatedAt)}</p>
 </div>`;
 
-const stateChip = (state) => {
-  const map = {
-    draft: ['مسودة', 'border-line text-muted'],
-    live: ['منشور', 'border-accent/50 text-accent'],
-    over: ['انتهى', 'border-line text-soft'],
-    archived: ['مؤرشف', 'border-line text-muted'],
-  };
-  const [label, tone] = map[state] || map.draft;
-  return `<span class="shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs ${tone}">${label}</span>`;
+const ANNOUNCEMENT_LABEL = {
+  'announcement.draft': 'مسودة محفوظة',
+  'announcement.publish': 'نشر إعلان',
+  'announcement.remove': 'إزالة إعلان',
+  'account.suspend': 'إيقاف حساب',
+  'account.reactivate': 'إعادة حساب',
+  'signups.pause': 'إيقاف التسجيل',
+  'signups.resume': 'فتح التسجيل',
 };
 
 const announcementsPage = ({
@@ -679,6 +780,42 @@ const staleFormPage = ({ base, nonce, preview = false }) => shell({
 </section>`,
 });
 
+/*
+ * The step between a click and a write, for anything that is not an
+ * announcement. Same rules: a page, not a browser dialog; the exact subject on
+ * screen; and only the confirm button carries the ticket the server acts on.
+ */
+const confirmWritePage = ({
+  base, nonce, preview = false, csrf = '', ticket = '', actionPath, fields = {},
+  active, title, question, lead, subjectHtml, note, confirmLabel, backHref,
+}) => shell({
+  title,
+  nonce,
+  base,
+  preview,
+  active,
+  body: `
+<h1 class="sr-only">${escapeHtml(question)}</h1>
+<section class="${card} mx-auto max-w-xl p-6">
+  <h2 class="text-lg font-bold">${escapeHtml(question)}</h2>
+  <p class="mt-1.5 text-sm leading-6 text-muted">${escapeHtml(lead)}</p>
+  ${preview ? '<p class="mt-3 rounded-xl border border-accent/40 bg-raised px-3.5 py-2.5 text-xs leading-6 text-soft">نسخة معاينة محلية: البيانات وهمية، ولا يتأثر أي شخص.</p>' : ''}
+  <div class="mt-4">${subjectHtml}</div>
+  ${note ? `<p class="mt-3 text-sm leading-6 text-muted">${escapeHtml(note)}</p>` : ''}
+  <div class="mt-5 flex flex-wrap items-center gap-2.5">
+    <form method="post" action="${escapeHtml(base)}${escapeHtml(actionPath)}">
+      <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+      <input type="hidden" name="ticket" value="${escapeHtml(ticket)}">
+      ${Object.entries(fields)
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(String(value == null ? '' : value))}">`)
+    .join('')}
+      <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">${escapeHtml(confirmLabel)}</button>
+    </form>
+    <a href="${escapeHtml(base)}${escapeHtml(backHref)}" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إلغاء</a>
+  </div>
+</section>`,
+});
+
 /* ------------------------------------------------------------------ */
 /* The change log: what the owner did, newest first, never edited.      */
 /* ------------------------------------------------------------------ */
@@ -737,7 +874,10 @@ module.exports = {
   announcementsPage,
   changesPage,
   confirmPage,
+  confirmWritePage,
+  accountPage,
   staleFormPage,
   escapeHtml,
+  day,
   ADMIN_CSS,
 };

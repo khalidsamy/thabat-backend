@@ -37,6 +37,12 @@ const userSchema = new mongoose.Schema(
       default: 0,
     },
 
+    // Suspension, set by the owner from the door. Nothing is deleted, and the
+    // account can be given back exactly as it was.
+    suspendedAt: { type: Date, default: null },
+    suspensionReason: { type: String, default: null },
+    suspendedBy: { type: String, default: null },
+
     setupCompleted: {
       type: Boolean,
       default: false,
