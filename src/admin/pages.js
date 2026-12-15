@@ -463,7 +463,10 @@ const announcementBlock = (announcement, label) => `<div class="rounded-2xl bord
   <p class="text-xs text-muted">${escapeHtml(label)}</p>
   <p class="mt-2 text-base font-semibold leading-7">${escapeHtml(announcement.title)}</p>
   <p class="mt-1.5 text-sm leading-7 text-soft">${escapeHtml(announcement.body)}</p>
-  <p class="mt-3 text-xs text-muted">آخر تعديل في هذا النص: ${stamp(announcement.updatedAt)}</p>
+  <p class="mt-2 text-xs text-muted">${announcement.expiresOn
+    ? `ينتهي في ${dayOf(announcement.expiresOn)}`
+    : 'بلا تاريخ انتهاء.'}</p>
+  <p class="mt-1 text-xs text-muted">آخر تعديل في هذا النص: ${stamp(announcement.updatedAt)}</p>
 </div>`;
 
 const stateChip = (state) => {
@@ -524,9 +527,11 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
           class="w-full rounded-xl border border-line bg-ink px-3.5 py-3 text-base leading-7 text-text placeholder:text-muted focus:border-line-strong">${escapeHtml(body)}</textarea>
       </label>
       <label class="flex flex-col gap-1.5 text-sm text-soft">ينتهي في
-        <input name="expiresOn" type="date" value="${escapeHtml(expiry)}"
+        <input id="expiresOn" name="expiresOn" type="date" value="${escapeHtml(expiry)}"
           class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text focus:border-line-strong sm:max-w-56">
-        <span class="text-xs leading-6 text-muted">آخر يوم يظهر فيه. اتركه فارغًا فقط إن كان بلا نهاية.</span>
+        <span id="expiryWords" class="text-xs leading-6 text-muted" aria-live="polite">${expiry
+    ? `ينتهي في ${dayOf(expiry)}`
+    : 'آخر يوم يظهر فيه. اتركه فارغًا فقط إن كان بلا نهاية.'}</span>
       </label>
       <div class="flex flex-wrap items-center gap-3">
         <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">حفظ المسودة</button>
@@ -578,6 +583,35 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     ${archivedList}
   </div>
 </section>
+
+<script nonce="${nonce}">
+(function () {
+  // The picker speaks the browser's format. The words beside it are the ones he
+  // can check, and they are the same words the published card uses.
+  var field = document.getElementById('expiresOn');
+  var words = document.getElementById('expiryWords');
+  if (!field || !words) return;
+
+  var show = function () {
+    var value = field.value;
+    if (!value) {
+      words.textContent = 'آخر يوم يظهر فيه. اتركه فارغًا فقط إن كان بلا نهاية.';
+      return;
+    }
+    var day = new Date(value + 'T12:00:00Z');
+    if (isNaN(day.getTime())) {
+      words.textContent = 'تاريخ غير صحيح.';
+      return;
+    }
+    words.textContent = 'ينتهي في ' + day.toLocaleDateString('ar-EG', {
+      day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
+    });
+  };
+
+  field.addEventListener('input', show);
+  field.addEventListener('change', show);
+})();
+</script>
 `,
   });
 };

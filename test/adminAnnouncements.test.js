@@ -591,3 +591,26 @@ test('changing the end date after the confirmation also invalidates it', { skip 
   assert.match(await res.text(), /انتهت صلاحية التأكيد/);
   assert.equal((await announcements.board()).live, null);
 });
+
+test('a chosen end date is legible in words, not only in the picker', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({
+    title: 'إعلان بموعد', body: 'نص.', expiresOn: '2026-12-18', actor: 'owner',
+  });
+
+  const page = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  assert.match(page, /id="expiryWords"/);
+  assert.match(page, /ينتهي في <bdi>١٨ ديسمبر ٢٠٢٦<\/bdi>/, 'the day is written out beside the field');
+
+  // The published card uses the same words.
+  await announcements.publish({ actor: 'owner' });
+  const live = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  assert.match(live, /ينتهي في <bdi>١٨ ديسمبر ٢٠٢٦<\/bdi>/);
+
+  // And the confirmation screen shows the day the owner is agreeing to.
+  await announcements.saveDraft({
+    title: 'إعلان آخر', body: 'نص.', expiresOn: '2026-12-25', actor: 'owner',
+  });
+  const confirmHtml = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  assert.match(confirmHtml, /ينتهي في <bdi>٢٥ ديسمبر ٢٠٢٦<\/bdi>/);
+});
