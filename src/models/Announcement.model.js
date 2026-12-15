@@ -13,6 +13,10 @@ const announcementSchema = new mongoose.Schema(
     title: { type: String, required: true, trim: true, maxlength: 80 },
     body: { type: String, required: true, trim: true, maxlength: 400 },
 
+    // The last day it is shown, as YYYY-MM-DD in the door's timezone. Null means
+    // it has no end, which is the exception rather than the rule.
+    expiresOn: { type: String, default: null },
+
     state: {
       type: String,
       enum: ['draft', 'live', 'archived'],

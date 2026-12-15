@@ -12,6 +12,9 @@ const assert = require('node:assert');
 const { once } = require('node:events');
 
 process.env.ADMIN_SECRET = 'test-admin-secret-that-is-long-enough-32';
+// This file makes many small requests from one address; the ceiling is not what
+// it is testing.
+process.env.ADMIN_RATE_MAX = '5000';
 
 let MongoMemoryServer;
 let mongoose;
@@ -341,12 +344,9 @@ test('the whole flow through forms, with a replay refused', { skip }, async () =
     'the replay published nothing',
   );
 
-  const askRemove = await (await fetch(`${base}/announcements/remove`, await form({}))).text();
-  const removeTicket = ticketFrom(askRemove);
-  assert.match(askRemove, /أزل هذا الإعلان/);
-  assert.equal((await announcements.board()).live.title, 'إعلان من النموذج', 'still live after the question');
-
-  const removed = await fetch(`${base}/announcements/remove`, await form({ ticket: removeTicket }));
+  // Removal is one explicit step, not two.
+  const liveId = String((await announcements.board()).live._id);
+  const removed = await fetch(`${base}/announcements/remove`, await form({ id: liveId }));
   assert.match(await removed.text(), /أُزيل الإعلان من اللوحة/);
   assert.equal((await announcements.board()).live, null);
 });
@@ -492,4 +492,102 @@ test('a confirmation fails closed when another tab publishes first', { skip }, a
   assert.match(await res.text(), /انتهت صلاحية التأكيد/);
   assert.equal((await announcements.board()).live.title, 'الثالث', 'the other tab stands');
   assert.equal((await announcements.board()).draft.title, 'الثاني', 'nothing was published from the stale tab');
+});
+
+test('an announcement has a last day, and it is enforced', { skip }, async () => {
+  await reset();
+
+  const future = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+  const saved = await announcements.saveDraft({
+    title: 'صيانة قصيرة', body: 'نص.', expiresOn: future, actor: 'owner',
+  });
+  assert.equal(saved.ok, true);
+  assert.equal((await announcements.board()).draft.expiresOn, future);
+
+  const page = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  assert.match(page, /ينتهي في/);
+  assert.match(page, /name="expiresOn"/, 'the composer carries the date field');
+
+  // A day that has already passed, and a day that is not a day.
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  assert.equal((await announcements.saveDraft({
+    title: 'قديم', body: 'نص.', expiresOn: yesterday, actor: 'owner',
+  })).reason, 'expiry-past');
+  assert.equal((await announcements.saveDraft({
+    title: 'خطأ', body: 'نص.', expiresOn: '2026-02-31', actor: 'owner',
+  })).reason, 'expiry-invalid');
+});
+
+test('an announcement past its last day is shown as over, not kept quietly', { skip }, async () => {
+  await reset();
+
+  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  await Announcement.create({
+    title: 'انتهى إعلانه', body: 'نص.', state: 'live', actor: 'owner', expiresOn: yesterday, publishedAt: new Date(),
+  });
+
+  const board = await announcements.board();
+  assert.equal(board.live.title, 'انتهى إعلانه');
+  assert.equal(board.over, true, 'the board knows it is over');
+  assert.equal(announcements.isShowing(board.live), false, 'a renderer must not show it');
+
+  const page = await (await fetch(`${base}/announcements`, { headers: { cookie } })).text();
+  assert.match(page, /انتهى/, 'the screen says it ended');
+  assert.match(page, /لم يعد يُعرض/);
+  assert.match(page, /إزالة الآن/);
+});
+
+test('the log keeps the text people saw, not just the title', { skip }, async () => {
+  await reset();
+  const body = 'سيتوقف التطبيق نصف ساعة مساء الخميس لإصلاح تحميل المصحف، ثم يعود كما هو.';
+
+  await announcements.saveDraft({ title: 'توقف قصير', body, expiresOn: null, actor: 'owner' });
+  await announcements.publish({ actor: 'owner' });
+
+  const published = (await changes.history()).rows.find((row) => row.action === 'announcement.publish');
+  assert.equal(published.body, body, 'the published line carries the body');
+  assert.equal(published.summary, 'توقف قصير');
+
+  const page = await (await fetch(`${base}/changes`, { headers: { cookie } })).text();
+  assert.match(page, /النص كما نُشر/);
+  assert.ok(page.includes(body), 'the log page can show what was published');
+});
+
+test('removal is one step, logged, and fails closed on a stale id', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'إعلان', body: 'نص.', actor: 'owner' });
+  await announcements.publish({ actor: 'owner' });
+  const liveId = String((await announcements.board()).live._id);
+
+  const removed = await fetch(`${base}/announcements/remove`, await form({ id: liveId }));
+  assert.match(await removed.text(), /أُزيل الإعلان من اللوحة/);
+  assert.equal((await announcements.board()).live, null);
+  assert.equal((await changes.history()).rows[0].action, 'announcement.remove');
+
+  // The same id again: nothing is live under it any more.
+  const again = await fetch(`${base}/announcements/remove`, await form({ id: liveId }));
+  assert.match(await again.text(), /لم يعد منشورًا/);
+  assert.equal(
+    (await changes.history()).rows.filter((row) => row.action === 'announcement.remove').length,
+    1,
+    'no second removal line',
+  );
+});
+
+test('changing the end date after the confirmation also invalidates it', { skip }, async () => {
+  await reset();
+  await announcements.saveDraft({ title: 'نص ثابت', body: 'نص.', expiresOn: null, actor: 'owner' });
+
+  const page = await (await fetch(`${base}/announcements/publish`, await form({}))).text();
+  const ticket = ticketFrom(page);
+  assert.ok(ticket);
+
+  const future = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  await announcements.saveDraft({
+    title: 'نص ثابت', body: 'نص.', expiresOn: future, actor: 'owner',
+  });
+
+  const res = await fetch(`${base}/announcements/publish`, await form({ ticket }));
+  assert.match(await res.text(), /انتهت صلاحية التأكيد/);
+  assert.equal((await announcements.board()).live, null);
 });

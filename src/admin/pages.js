@@ -70,6 +70,16 @@ const day = (value) => {
   return `<bdi>${escapeHtml(new Date(value).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long', year: 'numeric' }))}</bdi>`;
 };
 
+/* A YYYY-MM-DD expiry day, rendered as a date without shifting across zones. */
+const dayOf = (ymd) => {
+  if (!ymd) return '—';
+  const date = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '—';
+  return `<bdi>${escapeHtml(date.toLocaleDateString('ar-EG', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  }))}</bdi>`;
+};
+
 const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs transition-colors sm:px-3.5 sm:text-sm ${active
   ? 'bg-raised font-semibold text-text'
   : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}</a>`;
@@ -460,6 +470,7 @@ const stateChip = (state) => {
   const map = {
     draft: ['مسودة', 'border-line text-muted'],
     live: ['منشور', 'border-accent/50 text-accent'],
+    over: ['انتهى', 'border-line text-soft'],
     archived: ['مؤرشف', 'border-line text-muted'],
   };
   const [label, tone] = map[state] || map.draft;
@@ -467,10 +478,12 @@ const stateChip = (state) => {
 };
 
 const announcementsPage = ({
-  base, nonce, preview = false, draft = null, live = null, archived = [], notice = '', error = '', values = null, csrf = '', version = '',
+  base, nonce, preview = false, draft = null, live = null, archived = [], over = false,
+  notice = '', error = '', values = null, csrf = '', version = '',
 }) => {
   const title = values ? values.title : (draft ? draft.title : '');
   const body = values ? values.body : (draft ? draft.body : '');
+  const expiry = values ? (values.expiresOn || '') : ((draft && draft.expiresOn) || '');
   const remaining = 400 - String(body || '').length;
 
   const archivedList = archived.length
@@ -510,6 +523,11 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
         <textarea name="body" rows="4" maxlength="400" required
           class="w-full rounded-xl border border-line bg-ink px-3.5 py-3 text-base leading-7 text-text placeholder:text-muted focus:border-line-strong">${escapeHtml(body)}</textarea>
       </label>
+      <label class="flex flex-col gap-1.5 text-sm text-soft">ينتهي في
+        <input name="expiresOn" type="date" value="${escapeHtml(expiry)}"
+          class="h-12 w-full rounded-xl border border-line bg-ink px-3.5 text-base text-text focus:border-line-strong sm:max-w-56">
+        <span class="text-xs leading-6 text-muted">آخر يوم يظهر فيه. اتركه فارغًا فقط إن كان بلا نهاية.</span>
+      </label>
       <div class="flex flex-wrap items-center gap-3">
         <button type="submit" class="h-11 rounded-xl bg-accentink px-5 text-sm font-semibold text-text transition-colors hover:brightness-110">حفظ المسودة</button>
         <span class="text-xs text-muted">${escapeHtml(ar(Math.max(0, remaining)))} حرفًا متبقيًا</span>
@@ -524,6 +542,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
     ? bannerPreview({ title: title || 'بلا عنوان', body: body || '…' })
     : '<p class="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted">اكتب عنوانًا ونصًا لتراه هنا.</p>'}
     </div>
+    <p class="mt-2 text-xs text-muted">${expiry ? `ينتهي في ${dayOf(expiry)}` : 'بلا تاريخ انتهاء'}</p>
     <p class="mt-3 text-xs leading-6 text-muted">هذه معاينة داخل اللوحة فقط. التطبيق العام لا يقرأ الإعلانات بعد، فلا يراه أحد هناك.</p>
     ${draft ? `<form method="post" action="${escapeHtml(base)}/announcements/publish" class="mt-3">
       <input type="hidden" name="id" value="${escapeHtml(String(draft._id))}">
@@ -536,7 +555,7 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
 <section class="${card} mt-4 p-5">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <h2 class="text-sm font-semibold text-muted">المنشور الآن</h2>
-    ${live ? stateChip('live') : ''}
+    ${live ? stateChip(over ? 'over' : 'live') : ''}
   </div>
   ${live
     ? `<div class="mt-3">${bannerPreview(live)}</div>
@@ -545,10 +564,14 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
           <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
           <input type="hidden" name="id" value="${escapeHtml(String(live._id))}">
           <button type="submit"
-            class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إزالة</button>
+            class="h-11 rounded-xl border border-line px-5 text-sm text-soft transition-colors hover:bg-raised hover:text-text">إزالة الآن</button>
         </form>
         <span class="text-xs text-muted">نُشر ${stamp(live.publishedAt)}</span>
-      </div>`
+      </div>
+      <p class="mt-2 text-xs leading-6 ${over ? 'text-rose' : 'text-muted'}">${over
+    ? `انتهى في ${dayOf(live.expiresOn)}، ولم يعد يُعرض. أزله ليتحرر مكانه.`
+    : (live.expiresOn ? `ينتهي في ${dayOf(live.expiresOn)}.` : 'بلا تاريخ انتهاء.')}</p>
+      <p class="mt-1 text-xs leading-6 text-muted">الإزالة لا تمحو شيئًا: النص يبقى في السجل وفي الأرشيف.</p>`
     : '<p class="mt-3 text-sm text-muted">لا يوجد إعلان منشور في اللوحة الآن.</p>'}
   <div class="mt-5 border-t border-line pt-4">
     <h3 class="text-sm font-semibold text-muted">آخر ما أُزيل</h3>
@@ -568,11 +591,11 @@ ${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 
  * It is a page, not a browser dialog, so it works with scripts off.
  */
 const confirmPage = ({
-  base, nonce, preview = false, kind, id, announcement, replaces = null, csrf = '', ticket = '', version = '',
+  base, nonce, preview = false, id, announcement, replaces = null, csrf = '', ticket = '', version = '',
 }) => {
-  const publishing = kind === 'publish';
+  const publishing = true;
   return shell({
-    title: publishing ? 'تأكيد النشر' : 'تأكيد الإزالة',
+    title: 'تأكيد النشر',
     nonce,
     base,
     preview,
@@ -636,6 +659,11 @@ const changesPage = ({ base, nonce, preview = false, rows = [], page = 1, pages 
           <span class="text-sm font-medium ${tone}">${escapeHtml(label)}</span>
           ${row.summary ? `<span class="ms-2 truncate text-sm text-muted">${escapeHtml(row.summary)}</span>` : ''}
           ${row.detail ? `<span class="block text-xs text-muted">استُبدل: ${escapeHtml(row.detail)}</span>` : ''}
+          ${row.body ? `<details class="mt-1.5">
+            <summary class="cursor-pointer text-xs text-muted">النص كما نُشر</summary>
+            <p class="mt-1.5 whitespace-pre-line text-xs leading-6 text-soft">${escapeHtml(row.body)}</p>
+            ${row.expiresOn ? `<p class="mt-1 text-xs text-muted">ينتهي في ${dayOf(row.expiresOn)}</p>` : ''}
+          </details>` : ''}
         </span>
         <span class="text-xs text-muted sm:justify-self-end">${stamp(row.at)}</span>
       </li>`;

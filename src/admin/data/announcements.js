@@ -17,6 +17,7 @@ const mongoose = require('mongoose');
 
 const Announcement = require('../../models/Announcement.model');
 const { record } = require('./changes');
+const { dayIn, isDay } = require('./clock');
 
 const LIMITS = { title: 80, body: 400 };
 
@@ -52,12 +53,17 @@ const runAtomic = async (work) => {
 /** A fingerprint of the exact text the owner was shown, so a confirmation cannot drift. */
 const versionOf = (doc) => crypto
   .createHash('sha256')
-  .update([doc.title, doc.body, new Date(doc.updatedAt).toISOString()].join('\u0000'))
+  .update([
+    doc.title,
+    doc.body,
+    doc.expiresOn || '',
+    new Date(doc.updatedAt).toISOString(),
+  ].join('\u0000'))
   .digest('hex')
   .slice(0, 32);
 
 /** Trim, check the length, and answer with either the clean values or a reason. */
-const validate = ({ title, body }) => {
+const validate = ({ title, body, expiresOn }) => {
   const cleanTitle = String(title == null ? '' : title).trim();
   const cleanBody = String(body == null ? '' : body).trim();
 
@@ -66,10 +72,36 @@ const validate = ({ title, body }) => {
   if (!cleanBody) return { ok: false, reason: 'body-missing', title: cleanTitle, body: cleanBody };
   if (cleanBody.length > LIMITS.body) return { ok: false, reason: 'body-long', title: cleanTitle, body: cleanBody };
 
-  return { ok: true, title: cleanTitle, body: cleanBody };
+  const rawExpiry = String(expiresOn == null ? '' : expiresOn).trim();
+  if (rawExpiry && !isDay(rawExpiry)) {
+    return { ok: false, reason: 'expiry-invalid', title: cleanTitle, body: cleanBody, expiresOn: rawExpiry };
+  }
+  if (rawExpiry && rawExpiry < dayIn()) {
+    return { ok: false, reason: 'expiry-past', title: cleanTitle, body: cleanBody, expiresOn: rawExpiry };
+  }
+
+  return {
+    ok: true, title: cleanTitle, body: cleanBody, expiresOn: rawExpiry || null,
+  };
 };
 
-const project = { _id: 1, title: 1, body: 1, state: 1, actor: 1, updatedAt: 1, publishedAt: 1, archivedAt: 1 };
+/**
+ * Whether an announcement is past its last day. The published view must ask this
+ * before showing anything: an announcement that is over is shown as over, never
+ * quietly kept forever.
+ */
+const isOver = (announcement, now = new Date()) => Boolean(
+  announcement && announcement.expiresOn && dayIn(now) > announcement.expiresOn,
+);
+
+/** The one rule a public renderer needs: live, and not past its last day. */
+const isShowing = (announcement, now = new Date()) => Boolean(
+  announcement && announcement.state === 'live' && !isOver(announcement, now),
+);
+
+const project = {
+  _id: 1, title: 1, body: 1, state: 1, actor: 1, updatedAt: 1, publishedAt: 1, archivedAt: 1, expiresOn: 1,
+};
 
 /** What the page needs: the draft being worked on, the live one, and the last few retired. */
 const board = async () => {
@@ -79,12 +111,16 @@ const board = async () => {
     Announcement.find({ state: 'archived' }).select(project).sort({ archivedAt: -1 }).limit(3).lean(),
   ]);
 
-  return { draft, live, archived };
+  return {
+    draft, live, archived, over: isOver(live),
+  };
 };
 
 /** Save the single draft: update the one in hand, or start a new one. */
-const saveDraft = async ({ title, body, actor, expectedVersion = null }) => {
-  const checked = validate({ title, body });
+const saveDraft = async ({
+  title, body, expiresOn = null, actor, expectedVersion = null,
+}) => {
+  const checked = validate({ title, body, expiresOn });
   if (!checked.ok) return checked;
 
   return runAtomic(async (session) => {
@@ -104,6 +140,7 @@ const saveDraft = async ({ title, body, actor, expectedVersion = null }) => {
     const doc = existing || new Announcement({ state: 'draft', actor });
     doc.title = checked.title;
     doc.body = checked.body;
+    doc.expiresOn = checked.expiresOn;
     doc.actor = actor;
     doc.updatedAt = now;
     await doc.save({ session });
@@ -181,6 +218,8 @@ const publish = async ({ id, actor }) => {
         targetId: String(claimed._id),
         summary: claimed.title,
         detail: replaces ? replaces.title : '',
+        body: claimed.body,
+        expiresOn: claimed.expiresOn || '',
       }, { session });
     } catch (error) {
       // Inside a transaction the abort does this. Without one, put the board
@@ -245,5 +284,5 @@ const remove = async ({ id, actor }) => {
 };
 
 module.exports = {
-  board, saveDraft, publish, remove, validate, versionOf, LIMITS, supportsTransactions,
+  board, saveDraft, publish, remove, validate, versionOf, isOver, isShowing, LIMITS, supportsTransactions,
 };

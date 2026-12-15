@@ -12,7 +12,9 @@ const PER_PAGE = 25;
 const MAX_PER_PAGE = 50;
 
 const record = (
-  { actor, action, targetType = 'announcement', targetId = '', summary = '', detail = '' },
+  {
+    actor, action, targetType = 'announcement', targetId = '', summary = '', detail = '', body = '', expiresOn = '',
+  },
   { session = null } = {},
 ) => AdminChange.create([{
   actor: String(actor || '').slice(0, 64),
@@ -21,6 +23,8 @@ const record = (
   targetId: String(targetId || '').slice(0, 64),
   summary: String(summary || '').slice(0, 120),
   detail: String(detail || '').slice(0, 120),
+  body: String(body || '').slice(0, 400),
+  expiresOn: String(expiresOn || '').slice(0, 10),
 }], { session }).then((rows) => rows[0]);
 
 const history = async ({ page = 1, perPage = PER_PAGE } = {}) => {
@@ -30,7 +34,9 @@ const history = async ({ page = 1, perPage = PER_PAGE } = {}) => {
   const wanted = Math.min(Math.max(Number(page) || 1, 1), pages);
 
   const rows = await AdminChange.find({})
-    .select({ _id: 0, at: 1, actor: 1, action: 1, targetType: 1, targetId: 1, summary: 1, detail: 1 })
+    .select({
+      _id: 0, at: 1, actor: 1, action: 1, targetType: 1, targetId: 1, summary: 1, detail: 1, body: 1, expiresOn: 1,
+    })
     .sort({ at: -1 })
     .skip((wanted - 1) * size)
     .limit(size)

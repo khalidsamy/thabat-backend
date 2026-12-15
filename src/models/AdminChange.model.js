@@ -22,6 +22,11 @@ const adminChangeSchema = new mongoose.Schema(
     targetType: { type: String, required: true },
     targetId: { type: String, default: '' },
     summary: { type: String, default: '', maxlength: 120 },
+    // What people actually saw: the body as published, kept on the line itself.
+    // A log of titles cannot answer "what did it say last week", and this cannot
+    // be backfilled later.
+    body: { type: String, default: '', maxlength: 400 },
+    expiresOn: { type: String, default: '' },
     // What the operation displaced, when it displaced something.
     detail: { type: String, default: '', maxlength: 120 },
   },

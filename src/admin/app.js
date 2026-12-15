@@ -70,6 +70,8 @@ const DRAFT_ERRORS = {
   'title-long': 'العنوان أطول من ٨٠ حرفًا.',
   'body-missing': 'النص مطلوب.',
   'body-long': 'النص أطول من ٤٠٠ حرف.',
+  'expiry-invalid': 'تاريخ الانتهاء غير صحيح.',
+  'expiry-past': 'تاريخ الانتهاء مضى. اختر يومًا قادمًا أو اتركه فارغًا.',
 };
 
 const buildAdminApp = () => {
@@ -127,7 +129,7 @@ const buildAdminApp = () => {
   // what stops someone hammering the endpoints before the lockout even applies.
   app.use(rateLimit({
     windowMs: 60 * 1000,
-    max: 60,
+    max: Number(process.env.ADMIN_RATE_MAX) || 60,
     standardHeaders: true,
     legacyHeaders: false,
     message: { ok: false, message: 'محاولات كثيرة في وقت قصير. أعد المحاولة بعد قليل.' },
@@ -319,6 +321,7 @@ const buildAdminApp = () => {
         const out = await announcements.saveDraft({
           title: req.body && req.body.title,
           body: req.body && req.body.body,
+          expiresOn: req.body && req.body.expiresOn,
           actor: current.identity.username,
           // Absent on a form that predates the check; then it is not enforced.
           expectedVersion: typeof (req.body && req.body.version) === 'string'
@@ -329,7 +332,9 @@ const buildAdminApp = () => {
         if (!out.ok) {
           return showAnnouncements(req, res, {
             error: DRAFT_ERRORS[out.reason] || 'تعذّر حفظ المسودة.',
-            values: out.reason === 'conflict' ? null : { title: out.title, body: out.body },
+            values: out.reason === 'conflict' ? null : {
+              title: out.title, body: out.body, expiresOn: out.expiresOn,
+            },
           });
         }
 
@@ -378,7 +383,6 @@ const buildAdminApp = () => {
             base: base(req),
             nonce: res.locals.nonce,
             preview,
-            kind: 'publish',
             id: target._id,
             announcement: target,
             replaces: board.live ? board.live.title : null,
@@ -424,64 +428,25 @@ const buildAdminApp = () => {
     }
   });
 
+  /*
+   * Removal is one explicit step. It is not destructive, because the text stays
+   * in the log and in the archive, so putting the same two-step gate in front of
+   * it would only slow down the owner fixing his own mistake.
+   */
   app.post('/announcements/remove', async (req, res, next) => {
     try {
       await withSession(req, res, async (current) => {
         const raw = req.body && req.body.id;
         const id = mongoose.isValidObjectId(raw) ? raw : null;
-        const ticket = (req.body && req.body.ticket) || '';
 
-        const board = await announcements.board();
-        const target = id
-          ? (board.live && String(board.live._id) === String(id) ? board.live : null)
-          : board.live;
-
-        if (!target) return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
-
-        const version = announcements.versionOf(target);
-
-        if (!ticket) {
-          const issued = await confirms.issue({
-            action: 'announcement.remove',
-            targetId: String(target._id),
-            version,
-            context: liveContext(board),
-            actor: current.identity.username,
-          });
-
-          return res.type('html').send(confirmPage({
-            base: base(req),
-            nonce: res.locals.nonce,
-            preview,
-            kind: 'remove',
-            id: target._id,
-            announcement: target,
-            csrf: csrfFor(readCookie(req.get('cookie')) || ''),
-            ticket: issued.nonce,
-            version,
-          }));
-        }
-
-        const spent = await confirms.consume({
-          nonce: ticket,
-          action: 'announcement.remove',
-          targetId: String(target._id),
-          version,
-          context: liveContext(board),
-        });
-
-        if (!spent) {
-          return showAnnouncements(req, res, {
-            error: 'انتهت صلاحية التأكيد أو تغيّر الإعلان. راجع النص وأعد التأكيد.',
-          });
-        }
-
-        const out = await announcements.remove({ id: target._id, actor: current.identity.username });
+        const out = await announcements.remove({ id, actor: current.identity.username });
         if (!out.ok) {
-          return showAnnouncements(req, res, { error: 'لا يوجد إعلان منشور لإزالته.' });
+          return showAnnouncements(req, res, {
+            error: 'هذا الإعلان لم يعد منشورًا. أعد تحميل الصفحة لترى الحالة الحالية.',
+          });
         }
 
-        return showAnnouncements(req, res, { notice: 'أُزيل الإعلان من اللوحة، وبقي في السجل.' });
+        return showAnnouncements(req, res, { notice: 'أُزيل الإعلان من اللوحة، وبقي نصه في السجل.' });
       });
     } catch (error) {
       next(error);
