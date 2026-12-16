@@ -47,6 +47,14 @@ Every conversation query carries the signed-in user's id, so one account can nev
 
 The output guard (`src/utils/outputGuard.js`) refuses scripture, hadith, attributions and rulings on whatever the model returns. Surah names are exempt from its mushaf-mark rule: the app stores the current surah with its mushaf marks (`سُورَةُ العَصۡرِ`), and a plan answer that names it must not be mistaken for a quotation.
 
+### Suggestion box (public)
+
+- `GET /suggestions` - The box itself, in Arabic, as a complete page
+- `POST /suggestions` - The page's own form (`body`)
+- `POST /api/suggestions` - The same submission as JSON, for the site's own form; `Authorization: Bearer <token>` attributes it to the account, and no token means it arrives anonymously
+
+A suggestion is stored whether or not the filter flagged it: clean text goes to the inbox, flagged text goes to the same inbox at the top with the rule that caught it. Nothing is dropped for what the filter thinks, and the visitor's answer is identical either way, so the filter cannot be searched from outside. 600 characters, four an hour per client address, six an hour per account. The inbox is `/suggestions` inside the admin door, with read, archive and restore, and no route that edits the text. The full shape, what the filter catches and what it cannot, is in [docs/suggestions.md](docs/suggestions.md).
+
 ### Login rate limit
 
 Two limiters, both answering in Arabic with a 429:
@@ -117,3 +125,15 @@ a day, describe progress, or choose what to review first.
 
 Also in this pass: the dead script `src/tmp/test_errors.js` is gone. It was a one-off probe left in
 the source tree; nothing imported it.
+
+## 15 Dec 2026 - the suggestion box
+
+A public box at `/suggestions` and an inbox for it in the door. The filter is a denylist that
+undoes the usual spelling games before it looks, and it never decides that a suggestion is thrown
+away: a flagged one is stored, marked `held`, and put at the top of the inbox with the rule that
+caught it. Both kinds get the same answer back, so nobody can search the filter from outside.
+
+`Suggestion.user` names the account the way every other collection here does, which is what makes
+`src/services/accountDeletion.js` clear a deleted account's suggestions; the ones sent with no
+account are nobody's and stay. `test/accountDeletion.test.js` caught that omission before the
+branch was finished, which is the test doing its job.

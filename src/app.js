@@ -110,6 +110,27 @@ app.use('/api/leaderboard', require('./routes/leaderboard.routes'));
 app.use('/api/achievements', require('./routes/achievements.routes'));
 app.use('/api/mutashabihat', require('./routes/mutashabihat.routes'));
 app.use('/api/ai', require('./routes/ai.routes'));
+app.use('/api/suggestions', require('./routes/suggestions.routes'));
+
+/*
+ * The suggestion box's own page. It lives here rather than only as an endpoint
+ * because the box has to be reachable without a deploy of the site: this page is
+ * a complete, working box on its own, and the site can either link to it or post
+ * to the endpoint above from a form of its own.
+ */
+const suggestionsController = require('./controllers/suggestions.controller');
+const { suggestionLimiter } = require('./middleware/suggestionRateLimit');
+const { optionalUser } = require('./middleware/auth.middleware');
+
+app.get('/suggestions', suggestionsController.publicPageHeaders, suggestionsController.showPage);
+app.post(
+  '/suggestions',
+  suggestionsController.publicPageHeaders,
+  suggestionLimiter,
+  optionalUser,
+  suggestionsController.submitForm,
+);
+
 app.use((req, res) => {
   res.status(404).json({
     success: false,

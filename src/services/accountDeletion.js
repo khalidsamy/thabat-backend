@@ -32,6 +32,7 @@ const Mutashabih = require('../models/Mutashabih.model');
 const PageConsolidation = require('../models/PageConsolidation.model');
 const Reflection = require('../models/Reflection');
 const Activity = require('../models/Activity.model');
+const Suggestion = require('../models/Suggestion.model');
 
 const OWNED = [
   { model: Progress, label: 'Progress' },
@@ -42,6 +43,10 @@ const OWNED = [
   { model: PageConsolidation, label: 'PageConsolidation' },
   { model: Reflection, label: 'Reflection' },
   { model: Activity, label: 'Activity' },
+  // A suggestion sent while signed in belongs to the person who sent it. When
+  // they leave, it goes with them; the ones sent with no account are nobody's
+  // and stay.
+  { model: Suggestion, label: 'Suggestion' },
 ];
 
 const REFERENCES = [

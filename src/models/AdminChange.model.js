@@ -17,6 +17,10 @@ const adminChangeSchema = new mongoose.Schema(
       // One line per operation the owner performed. Replacing an announcement
       // is part of publishing a new one, so it is a detail on that line rather
       // than a second line that could be lost on its own.
+      //
+      // Suggestions are logged when they move on or off the shelf, and not when
+      // they are read: reading changes nothing about the message, and a line per
+      // read would bury the lines that do.
       enum: [
         'announcement.draft',
         'announcement.publish',
@@ -25,6 +29,8 @@ const adminChangeSchema = new mongoose.Schema(
         'account.reactivate',
         'signups.pause',
         'signups.resume',
+        'suggestion.archive',
+        'suggestion.restore',
       ],
     },
     targetType: { type: String, required: true },

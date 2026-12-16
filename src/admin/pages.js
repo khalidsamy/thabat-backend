@@ -80,11 +80,15 @@ const dayOf = (ymd) => {
   }))}</bdi>`;
 };
 
-const navLink = (href, label, active) => `<a href="${escapeHtml(href)}" class="whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs transition-colors sm:px-3.5 sm:text-sm ${active
+const navLink = (href, label, active, badge = 0) => `<a href="${escapeHtml(href)}" class="whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs transition-colors sm:px-3.5 sm:text-sm ${active
   ? 'bg-raised font-semibold text-text'
-  : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}</a>`;
+  : 'text-muted hover:bg-raised hover:text-text'}">${escapeHtml(label)}${badge
+  ? `<span class="ms-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-accentink px-1.5 py-0.5 text-[0.65rem] font-bold leading-none text-text">${escapeHtml(ar(badge))}</span>`
+  : ''}</a>`;
 
-const shell = ({ title, nonce, body, base, active, preview, assetBase }) => {
+const shell = ({
+  title, nonce, body, base, active, preview, assetBase, unread = 0,
+}) => {
   const href = assetBase == null ? base : assetBase;
   return `<!doctype html>
 <html lang="ar" dir="rtl">
@@ -106,10 +110,11 @@ const shell = ({ title, nonce, body, base, active, preview, assetBase }) => {
       <span class="text-lg font-bold tracking-tight">ثبات</span>
       <span class="text-sm text-muted">لوحة الإدارة</span>
     </div>
-    <nav aria-label="الأقسام" class="ms-auto flex items-center gap-1 rounded-full border border-line bg-surface p-1">
+    <nav aria-label="الأقسام" class="ms-auto flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-line bg-surface p-1 sm:rounded-full">
       ${navLink(`${base}/`, 'نظرة عامة', active === 'overview')}
       ${navLink(`${base}/accounts`, 'الحسابات', active === 'accounts')}
       ${navLink(`${base}/announcements`, 'الإعلانات', active === 'announcements')}
+      ${navLink(`${base}/suggestions`, 'الاقتراحات', active === 'suggestions', unread)}
       ${navLink(`${base}/changes`, 'السجل', active === 'changes')}
     </nav>
   </header>` : ''}
@@ -264,6 +269,7 @@ const dashboardPage = ({
   notice = '',
   error = '',
   recent = { rows: [] },
+  unread = 0,
 }) => {
   const health = data && data.health ? data.health : null;
   const healthy = Boolean(health && health.dbOk);
@@ -281,6 +287,7 @@ const dashboardPage = ({
     nonce,
     base,
     preview,
+    unread,
     active: 'overview',
     body: `
 <h1 class="sr-only">نظرة عامة</h1>
@@ -578,7 +585,7 @@ const announcementBlock = (announcement, label) => `<div class="rounded-2xl bord
   <p class="mt-1 text-xs text-muted">آخر تعديل في هذا النص: ${stamp(announcement.updatedAt)}</p>
 </div>`;
 
-const ANNOUNCEMENT_LABEL = {
+const ACTION_LABEL = {
   'announcement.draft': 'مسودة محفوظة',
   'announcement.publish': 'نشر إعلان',
   'announcement.remove': 'إزالة إعلان',
@@ -586,6 +593,8 @@ const ANNOUNCEMENT_LABEL = {
   'account.reactivate': 'إعادة حساب',
   'signups.pause': 'إيقاف التسجيل',
   'signups.resume': 'فتح التسجيل',
+  'suggestion.archive': 'أرشفة اقتراح',
+  'suggestion.restore': 'استرجاع اقتراح',
 };
 
 const announcementsPage = ({
@@ -830,7 +839,7 @@ const confirmWritePage = ({
 const changesPage = ({ base, nonce, preview = false, rows = [], page = 1, pages = 1 }) => {
   const rowsHtml = rows.length
     ? rows.map((row) => {
-      const label = ANNOUNCEMENT_LABEL[row.action] || row.action;
+      const label = ACTION_LABEL[row.action] || row.action;
       const tone = row.action === 'announcement.publish' ? 'text-accent' : 'text-soft';
       return `<li class="grid grid-cols-1 gap-1 border-t border-line px-4 py-3.5 first:border-t-0 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
         <span class="min-w-0">
@@ -874,12 +883,140 @@ ${pager}`,
   });
 };
 
+
+/* ------------------------------------------------------------------ */
+/* Suggestions: what the box on the site collected, as it was written.  */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The rule names the filter stores, in words. The words themselves are never
+ * shown: the visitor's text is already on the screen once, and the list of what
+ * the filter looks for is not something this page needs to publish, even to the
+ * one person who can open it.
+ */
+const RULE_LABEL = {
+  'ar.sexual': 'ألفاظ عربية',
+  'ar.insult': 'إساءة عربية',
+  'en.sexual': 'ألفاظ إنجليزية',
+  'en.insult': 'إساءة إنجليزية',
+  'translit.sexual': 'ألفاظ بالحروف اللاتينية',
+};
+
+const SUGGESTION_VIEWS = [
+  ['all', 'الوارد', 'waiting'],
+  ['held', 'تحتاج مراجعة', 'held'],
+  ['new', 'غير مقروءة', 'unread'],
+  ['archived', 'المؤرشفة', 'archived'],
+];
+
+const suggestionState = (row) => {
+  if (row.state === 'archived') {
+    return '<span class="shrink-0 whitespace-nowrap rounded-full border border-line px-2.5 py-0.5 text-xs text-muted">مؤرشف</span>';
+  }
+  if (row.verdict === 'held') {
+    return '<span class="shrink-0 whitespace-nowrap rounded-full border border-rose/50 px-2.5 py-0.5 text-xs text-rose">تحتاج مراجعة</span>';
+  }
+  if (row.state === 'new') {
+    return '<span class="shrink-0 whitespace-nowrap rounded-full border border-accent/50 px-2.5 py-0.5 text-xs text-accent">جديد</span>';
+  }
+  return '<span class="shrink-0 whitespace-nowrap rounded-full border border-line px-2.5 py-0.5 text-xs text-muted">تم الاطلاع</span>';
+};
+
+const suggestionAction = ({ base, id, action, label, csrf, view, page, tone = '' }) => `<form method="post" action="${escapeHtml(base)}/suggestions/${escapeHtml(action)}" class="contents">
+  <input type="hidden" name="_csrf" value="${escapeHtml(csrf)}">
+  <input type="hidden" name="id" value="${escapeHtml(String(id))}">
+  <input type="hidden" name="view" value="${escapeHtml(view)}">
+  <input type="hidden" name="page" value="${escapeHtml(String(page))}">
+  <button type="submit" class="h-9 rounded-xl border px-3.5 text-xs transition-colors ${tone || 'border-line text-soft hover:bg-raised hover:text-text'}">${escapeHtml(label)}</button>
+</form>`;
+
+const suggestionsPage = ({
+  base, nonce, preview = false, rows = [], view = 'all', page = 1, pages = 1,
+  counts = {}, notice = '', error = '', csrf = '',
+}) => {
+  const chips = SUGGESTION_VIEWS.map(([key, label, countKey]) => {
+    const active = key === view;
+    return `<a href="${escapeHtml(base)}/suggestions?view=${escapeHtml(key)}" class="rounded-full border px-3 py-1.5 text-xs transition-colors ${active
+      ? 'border-accent/50 bg-raised font-semibold text-accent'
+      : 'border-line text-soft hover:bg-raised hover:text-text'}">${escapeHtml(label)}${counts[countKey]
+      ? ` <span class="text-muted">${escapeHtml(ar(counts[countKey]))}</span>`
+      : ''}</a>`;
+  }).join('');
+
+  const list = rows.length
+    ? rows.map((row) => {
+      const rules = row.verdict === 'held'
+        ? (row.matches || []).map((rule) => RULE_LABEL[rule] || rule).join(' · ')
+        : '';
+
+      return `<li class="border-t border-line px-4 py-4 first:border-t-0">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+          ${suggestionState(row)}
+          <span class="text-soft">${row.userName
+    ? `من: ${escapeHtml(row.userName)}`
+    : '<span class="text-muted">بدون اسم</span>'}</span>
+          <span class="ms-auto text-muted">${stamp(row.createdAt)}</span>
+        </div>
+        <p class="mt-2.5 whitespace-pre-line break-words text-sm leading-7 text-soft">${escapeHtml(row.body)}</p>
+        ${rules ? `<p class="mt-2 text-xs text-muted">الفلتر لقى: ${escapeHtml(rules)}</p>` : ''}
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          ${row.state === 'new' ? suggestionAction({
+    base, id: row._id, action: 'read', label: 'تم الاطلاع', csrf, view, page,
+  }) : ''}
+          ${row.state !== 'archived' ? suggestionAction({
+    base, id: row._id, action: 'archive', label: 'أرشفة', csrf, view, page,
+  }) : ''}
+          ${row.state === 'archived' ? suggestionAction({
+    base, id: row._id, action: 'restore', label: 'استرجاع', csrf, view, page,
+  }) : ''}
+          ${row.readAt && row.state !== 'new' ? `<span class="text-xs text-muted">قُرئ ${stamp(row.readAt)}</span>` : ''}
+        </div>
+      </li>`;
+    }).join('')
+    : `<li class="px-4 py-14 text-center text-sm text-muted">${view === 'archived'
+      ? 'لا يوجد اقتراح مؤرشف.'
+      : (view === 'held' ? 'لا شيء محتاج مراجعة الآن.' : 'لا يوجد اقتراح جديد.')}</li>`;
+
+  const pager = pages > 1
+    ? `<nav class="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="التنقل بين الصفحات">
+        ${page > 1
+    ? `<a href="${escapeHtml(base)}/suggestions?view=${escapeHtml(view)}&page=${page - 1}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأحدث ‹</a>`
+    : '<span></span>'}
+        <span class="text-muted">صفحة ${escapeHtml(ar(page))} من ${escapeHtml(ar(pages))}</span>
+        ${page < pages
+    ? `<a href="${escapeHtml(base)}/suggestions?view=${escapeHtml(view)}&page=${page + 1}" class="rounded-xl border border-line px-4 py-2.5 text-soft hover:bg-raised hover:text-text">الأقدم ›</a>`
+    : '<span></span>'}
+      </nav>`
+    : '';
+
+  return shell({
+    title: 'الاقتراحات',
+    nonce,
+    base,
+    preview,
+    active: 'suggestions',
+    unread: counts.unread || 0,
+    body: `
+<h1 class="sr-only">الاقتراحات</h1>
+${noticeBar(notice)}
+${error ? `<p class="mb-4 rounded-2xl border border-rose/40 bg-raised px-4 py-3 text-sm text-rose" role="alert">${escapeHtml(error)}</p>` : ''}
+
+<p class="mb-4 text-sm leading-6 text-muted">كل اقتراح وصلك من الصندوق، بنصه كما كتبه صاحبه. ما ينفعش يتعدّل ولا يتمسح: اللي مش عايزه بيتأرشف ويفضل موجود.</p>
+
+<nav class="mb-4 flex flex-wrap items-center gap-2" aria-label="تصفية الاقتراحات">${chips}</nav>
+
+<ul class="overflow-hidden rounded-2xl border border-line bg-surface">${list}</ul>
+${pager}`,
+  });
+};
+
 module.exports = {
   loginPage,
   dashboardPage,
   accountsPage,
   announcementsPage,
   changesPage,
+  suggestionsPage,
   confirmPage,
   confirmWritePage,
   accountPage,
