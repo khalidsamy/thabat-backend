@@ -76,13 +76,28 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-app.use(cors({
-  origin: (incoming, callback) => {
-    if (!incoming) return callback(null, true);
-    if (allowedOrigins.includes(incoming)) return callback(null, true);
-    callback(new Error(`CORS: origin '${incoming}' is not allowed`));
-  },
-  credentials: true,
+/*
+ * A page the API serves itself posts back to the same host, and a browser sends
+ * its Origin on that post too. The allow-list names the site's own domain, so
+ * without this the box's own page would be turned away by a rule meant for
+ * strangers. Same host means same origin, whatever the allow-list says.
+ */
+const fromThisHost = (req) => {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch (error) {
+    return false;
+  }
+};
+
+app.use(cors((req, callback) => {
+  const incoming = req.headers.origin;
+  if (!incoming || allowedOrigins.includes(incoming) || fromThisHost(req)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  return callback(new Error(`CORS: origin '${incoming}' is not allowed`));
 }));
 
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));

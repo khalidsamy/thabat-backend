@@ -391,3 +391,32 @@ test('there is no route that edits a suggestion', { skip }, async () => {
   assert.equal(after.body, 'نص لا يتغير');
   assert.equal(await Suggestion.countDocuments({}), 1);
 });
+
+test('the box accepts its own page and refuses a stranger', { skip }, async () => {
+  await reset();
+
+  const own = new URL(base).host;
+  const good = await fetch(base + '/suggestions', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://' + own,
+      'x-forwarded-for': nextIp(),
+    },
+    body: 'body=' + encodeURIComponent('اقتراح من الصفحة نفسها'),
+  });
+  assert.equal(good.status, 200, 'the page the API serves may post back to it');
+  assert.equal(await Suggestion.countDocuments({}), 1);
+
+  const bad = await fetch(base + '/suggestions', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://elsewhere.test',
+      'x-forwarded-for': nextIp(),
+    },
+    body: 'body=' + encodeURIComponent('من موقع آخر'),
+  });
+  assert.equal(bad.status, 403, 'a stranger is still refused');
+  assert.equal(await Suggestion.countDocuments({}), 1, 'and nothing is stored');
+});
