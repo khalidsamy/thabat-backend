@@ -12,6 +12,7 @@ const { protect } = require('../middleware/auth.middleware');
 const rateLimit = require('express-rate-limit');
 
 const { ipKeyGenerator } = rateLimit;
+const { authSubject } = require('../middleware/authRateLimit');
 
 const router = express.Router();
 
@@ -21,8 +22,10 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit per recitation
 });
 
-// Behind Cloudflare the socket address is the proxy, so key on the real client
-// from X-Forwarded-For, the same way the app-wide limiter does.
+// Behind Cloudflare the socket address is the proxy, so fall back to the real
+// client from X-Forwarded-For, the same way the app-wide limiter does. That
+// header is written by the caller, so it is only the fallback: every route below
+// runs `protect` first and the account is what the budget is keyed on.
 const clientKey = (req) => {
   const forwarded = req.headers['x-forwarded-for'];
   const client = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '';
@@ -34,7 +37,7 @@ const clientKey = (req) => {
 const aiLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 10,
-  keyGenerator: clientKey,
+  keyGenerator: authSubject,
   message: {
     success: false,
     message: "The Coach is resting. Please try again in a few minutes."
@@ -45,7 +48,7 @@ const aiLimiter = rateLimit({
 const transcriptionLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
-  keyGenerator: clientKey,
+  keyGenerator: authSubject,
   message: { success: false, message: "Too many recitations. Take a small break!" }
 });
 
@@ -54,7 +57,7 @@ const transcriptionLimiter = rateLimit({
 const reciteLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   max: 60,
-  keyGenerator: clientKey,
+  keyGenerator: authSubject,
   message: { success: false, code: 'rate_limited', message: "Too many recitations. Take a small break!" }
 });
 

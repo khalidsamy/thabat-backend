@@ -73,3 +73,21 @@ const authEmailLimiter = rateLimit({
 module.exports = authLimiter;
 module.exports.authEmailLimiter = authEmailLimiter;
 module.exports.clientAddress = clientAddress;
+
+/**
+ * The subject a request should be counted against.
+ *
+ * An address is a claim, not an identity: the first X-Forwarded-For entry is
+ * written by the caller, so any limit keyed on it can be reset by sending a
+ * different one on the next request. That is tolerable for the credential routes,
+ * which also carry an email-keyed ceiling, and not tolerable for the routes that
+ * spend a model quota. Those all sit behind `protect`, so the account is already
+ * known here and it is the one thing the caller cannot swap.
+ */
+const authSubject = (req) => {
+  const userId = req.user?.userId;
+  if (userId) return `user:${userId}`;
+  return `address:${clientAddress(req)}`;
+};
+
+module.exports.authSubject = authSubject;
